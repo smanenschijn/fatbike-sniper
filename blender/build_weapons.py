@@ -153,7 +153,7 @@ def _toon_hand(c, axis, R, px, py, sign, grip_r, palm_c):
 USE_MH_HANDS = True   # MakeHuman hands (blender/mh_hand.py); False = the old torus fingers
 
 
-def grip_hand(c, axis, palm, grip_r, wrap_via, elbow, watch=False, scale=1.0):
+def grip_hand(c, axis, palm, grip_r, wrap_via, elbow, watch=False, scale=1.0, thumb_along=False):
     """A hand wrapped around a cylindrical grip, plus forearm to `elbow`."""
     c, axis, wrap_via, elbow = V(c), V(axis).normalized(), V(wrap_via), V(elbow)
     R = basis(palm, axis)
@@ -163,11 +163,11 @@ def grip_hand(c, axis, palm, grip_r, wrap_via, elbow, watch=False, scale=1.0):
     p = []
     if USE_MH_HANDS:
         import mh_hand
-        objs, wrist0, _ = mh_hand.grip(c, axis, px, py * sign, grip_r, sk, M['nail'], sphere, scale=scale)
+        objs, wrist0, _ = mh_hand.grip(c, axis, px, py * sign, grip_r, sk, M['nail'], sphere, scale=scale, thumb_along=thumb_along)
         p += objs
         fdir = (elbow - wrist0).normalized()
         wrist = wrist0 + fdir * 0.03
-        p.append(capsule('wrist', wrist0 + fdir * 0.02, wrist + fdir * 0.02, 0.027 * scale, 0.031 * scale, sk))   # starts behind the MH wrist (its rim stuck out as a ring)
+        p.append(capsule('wrist', wrist0 - fdir * 0.012, wrist + fdir * 0.02, 0.026 * scale, 0.03 * scale, sk))   # covers the cut edge of the MH hand   # covers the cut edge of the MH hand
         p += sleeve(wrist, elbow, cuff_at=0.055 if watch else 0.03)
     else:
         palm_c = c + px * (grip_r + 0.02)
@@ -176,7 +176,11 @@ def grip_hand(c, axis, palm, grip_r, wrap_via, elbow, watch=False, scale=1.0):
         wrist = palm_c + fdir * 0.07
         p.append(capsule('wrist', palm_c + fdir * 0.01, wrist, 0.036, 0.032, sk))
         p += sleeve(wrist, elbow, cuff_at=0.055 if watch else 0.03)
-    if watch:
+    if watch and USE_MH_HANDS:   # just a chunky strap: the face stood up off the slim MH wrist like a grey ring
+        w = torus('watch_strap', 0.031, 0.009, mat=M['watch_strap'], segU=24, segV=6, rz=0.014)
+        orient_basis(w, basis(px, fdir), wrist + fdir * 0.02)
+        p.append(w)
+    elif watch:
         w = torus('watch_strap', 0.031 if USE_MH_HANDS else 0.036, 0.008, mat=M['watch_strap'], segU=24, segV=6, rz=0.012)
         orient_basis(w, basis(px, fdir), wrist + fdir * 0.02)
         p.append(w)
@@ -503,7 +507,7 @@ def shotgun():
         o.location = V(o.location) + V((0.06, 0, 0.015))
     parts = {'Shotgun_Body': body, 'Shotgun_Pump': pump, 'Shotgun_Shell': shell}
     hands = (grip_hand((-0.055, 0, -0.045), (-0.4, 0, -1), (0, -1, 0), 0.022, (1, 0, 0), (-0.32, -0.2, -0.3))
-             + grip_hand((0.43, 0, 0.022), (1, 0, 0), (0, 0, -1), 0.03, (0, -1, 0), (0.16, 0.06, -0.32), watch=True))
+             + grip_hand((0.43, 0, 0.022), (-1, 0, 0), (0, 0.6, -0.8), 0.03, (0, -1, 0), (0.1, 0.22, -0.2), watch=True, thumb_along=True))
     return parts, hands
 
 
@@ -663,7 +667,7 @@ def sniper():
             knurled('bolt_knob', 0.014, 0.024, (0.03, -0.083, 0.02), M['sn_grip'], rot=(math.pi / 2 + 0.4, 0, 0), ridges=14, amp=0.1)]
     parts = {'Sniper_Body': body, 'Sniper_Bolt': bolt}
     hands = (grip_hand((-0.075, 0, -0.07), (-0.35, 0, -1), (0, -1, 0), 0.022, (1, 0, 0), (-0.33, -0.22, -0.3))
-             + grip_hand((0.33, 0, -0.012), (1, 0, 0), (0, 0, -1), 0.03, (0, -1, 0), (0.12, 0.07, -0.33), watch=True))
+             + grip_hand((0.33, -0.022, 0.005), (-1, 0, 0), (0, 0.6, -0.8), 0.03, (0, -1, 0), (0.0, 0.22, -0.23), watch=True, thumb_along=True))
     return parts, hands
 
 
@@ -955,6 +959,9 @@ CLOSEUPS = {   # name: (camera, target, ortho scale or None for a 50 mm perspect
 }
 
 
+FRONT_HAND = {'shotgun': 'Shotgun_Pump', 'sniper': 'Sniper_Body'}
+
+
 def sheet_closeups(key, root, rdir):
     """Product shots of one weapon (arms hidden) from the player's side, 3/4 front and over the shoulder."""
     saved = (root.location.copy(), root.rotation_euler.copy())
@@ -974,6 +981,21 @@ def sheet_closeups(key, root, rdir):
     arms.hide_render = False
     cam = lib.camera('Cam_hands', (0.3, 0.75, 1.15), (-0.12, -0.08, 0.86), 40)
     lib.render(bpy.context.scene, cam, os.path.join(rdir, f'{key}_hands.png'))
+    fh = FRONT_HAND.get(key)
+    if fh:   # the support hand as the player sees it (camera at the viewmodel origin, game FOV) and from the side
+        bpy.context.view_layer.update()
+        part = bpy.data.objects[fh]
+        t = sum((part.matrix_world @ V(c) for c in part.bound_box), V()) / 8
+        eye = root.matrix_world.translation - V(saved[0])   # in the game the camera sits at the root's parent origin
+        print('[fh] eye', tuple(eye), 'target', tuple(t))
+        cam = lib.camera('Cam_fh_eye', eye, t, 50)
+        cam.data.sensor_fit = 'VERTICAL'
+        cam.data.angle = math.radians(75)
+        lib.render(bpy.context.scene, cam, os.path.join(rdir, f'{key}_fronthand_eye.png'))
+        cam.data.angle = math.radians(14)   # same eye, zoomed in on the hand
+        lib.render(bpy.context.scene, cam, os.path.join(rdir, f'{key}_fronthand_eyezoom.png'))
+        cam = lib.camera('Cam_fh_side', t + V((0.0, -0.4, 0.0)), t, 50)
+        lib.render(bpy.context.scene, cam, os.path.join(rdir, f'{key}_fronthand_side.png'))
     bd.hide_render = True
     root.location, root.rotation_euler = saved
 

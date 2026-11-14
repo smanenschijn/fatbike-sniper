@@ -19,6 +19,7 @@ from bl_ext.user_default.mpfb.services import HumanService, TargetService
 V = Vector
 HAND_SCALE = 1.15          # a touch chunkier than life, like the rest of the cartoon
 INFLATE = 0.0022           # metres pushed out along the normals (fuller fingers)
+CURL_PAD = 0.012           # extra curl radius so the fingertips rest on the grip instead of inside it
 FINGERS = ('index', 'middle', 'ring', 'pinky')
 _cache = {}
 
@@ -65,17 +66,13 @@ def _trimmed(side):
         if any(i in skip for i in gs):
             continue
         w = sum(wt for i, wt in gs.items() if i in hand_groups)
-        near = (o.matrix_world @ v.co - wrist).length < 0.035
-        if w > 0.5 or (w > 0.05 and near):
+        d = (o.matrix_world @ v.co - wrist).length
+        if w > 0.5 or (w > 0.05 and d < 0.035):
             keep.add(v.index)
     bm = bmesh.new()
     bm.from_mesh(me)
     bm.verts.ensure_lookup_table()
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.index not in keep], context='VERTS')
-    # close the cut: an open rim showed its inside as a grey ring on the front hands
-    holes = [e for e in bm.edges if e.is_boundary]
-    print('[mh_hand] open edges', side, len(holes))
-    bmesh.ops.holes_fill(bm, edges=holes, sides=0)
     bm.to_mesh(me)
     bm.free()
     o.hide_render = True
@@ -92,7 +89,7 @@ def _pose(rig, side, grip_r):
     # total finger curl that wraps a cylinder of this radius (finger ~9 cm long)
     theta = max(1.5, min(3.6, 0.085 / (grip_r + 0.011)))
     for i, f in enumerate(FINGERS):
-        spread = (i - 1.5) * 0.04
+        spread = (i - 1.5) * 0.02
         for k, share in ((1, 0.40), (2, 0.36), (3, 0.24)):
             pb = rig.pose.bones[f'{f}_0{k}_{side}']
             pb.rotation_euler = (theta * share, 0, spread if k == 1 else 0)
@@ -102,9 +99,12 @@ def _pose(rig, side, grip_r):
     bpy.context.view_layer.update()
 
 
-def _thumb(rig, side, centre, P, A, W, grip_r):
+def _thumb(rig, side, centre, P, A, W, grip_r, along=False):
     """IK the thumb tip onto the grip, wrapping the opposite way to the fingers (over the top)."""
-    tip = centre + (P * math.cos(1.25) - W * math.sin(1.25)) * (grip_r + 0.006) - A * 0.022
+    if along:   # pump / forend grip: the thumb lies flat along the side of the pump
+        tip = centre + (P * math.cos(0.95) - W * math.sin(0.95)) * (grip_r + 0.004) + A * 0.06
+    else:
+        tip = centre + (P * math.cos(1.25) - W * math.sin(1.25)) * (grip_r + 0.006) - A * 0.022
     e = _cache.get('thumb_target')
     if e is None:
         e = bpy.data.objects.new('MH_ThumbTarget', None)
@@ -137,9 +137,10 @@ def _frame(rig, side, grip_r):
     return centre, -n, A, D, wrist
 
 
-def grip(c, axis, px, wrap, grip_r, skin, nail_mat, sphere, scale=1.0):
+def grip(c, axis, px, wrap, grip_r, skin, nail_mat, sphere, scale=1.0, thumb_along=False):
     """Posed MakeHuman hand around the grip. Returns (objects, wrist position, palm direction)."""
     c, axis, px, wrap = V(c), V(axis).normalized(), V(px).normalized(), V(wrap).normalized()
+    grip_r = grip_r + CURL_PAD   # wrap a slightly fatter cylinder: the inflated, scaled fingers sank into the grip
     _, rig = _human()
     target = Matrix((px, axis, wrap)).transposed()
     best = None
@@ -151,9 +152,11 @@ def grip(c, axis, px, wrap, grip_r, skin, nail_mat, sphere, scale=1.0):
             best = (side, centre, tmpl, wrist, P, A, W)
             break
     side, centre, tmpl, wrist, P, A, W = best
-    _thumb(rig, side, centre, P, A, W, grip_r)
+    _thumb(rig, side, centre, P, A, W, grip_r, thumb_along)
     rot = (target @ tmpl.inverted()).to_4x4()
     hs = HAND_SCALE * scale
+    if thumb_along:   # forend grip: press the palm onto the pump (the loose curl left a gap there)
+        c = c - px * 0.02
     xf = Matrix.Translation(c) @ rot @ Matrix.Scale(hs, 4) @ Matrix.Translation(-centre)
 
     src = _trimmed(side)
