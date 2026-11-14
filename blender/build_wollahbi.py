@@ -645,6 +645,9 @@ def build():
 def main():
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     root, templates = build()
+    if '--no-ao' not in argv:
+        import bake_ao
+        bake_ao.bake(root, 'wollahbi', os.path.join(ROOT, 'assets', 'textures'), (-75.0, -26.0, 150.0, 128.0), templates, ground_prefix=('Plaza_', 'Park_', 'Promenade', 'Gate_Path', 'Walk_Path', 'Under_Kiosk'))
     scene = bpy.context.scene
     objs = [root] + list(root.children_recursive)
     meshes = [o for o in objs if o.type == 'MESH']

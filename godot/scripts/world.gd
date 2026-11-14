@@ -87,6 +87,8 @@ func load_adventure() -> void:
 		if cap:
 			cap.queue_free()
 	for m in models.values():
+		restyle(m)
+		apply_ao(m)
 		_merge_static(m)
 	square = models.pleintje
 	_sit_at(square)
@@ -204,6 +206,24 @@ const PBR := {
 	"ArcadeCeiling": ["concrete_tile_facade", 2.5, 0.8, 0.5],
 	"RoofGravel": ["tarred_gravel", 2.0, 1.0, 0.7],
 	"MetalRoof": ["corrugated_iron_02", 2.0, 1.0, 0.6],
+	# the streets and the gracht
+	"QuayBrick": ["red_bricks_04", 2.0, 0.9, 0.65],
+	"StoneWarm": ["grey_plaster_02", 2.0, 0.7, 0.6],
+	"BridgeWhite": ["white_plaster_rough_01", 2.0, 0.6, 0.5],
+	"DoorBlue": ["distressed_painted_planks", 1.6, 0.8, 0.5],
+	"DoorGreen": ["distressed_painted_planks", 1.6, 0.8, 0.5],
+	"DoorRed": ["distressed_painted_planks", 1.6, 0.8, 0.5],
+	"DoorBlack": ["distressed_painted_planks", 1.6, 0.8, 0.5],
+	"DoorOchre": ["distressed_painted_planks", 1.6, 0.8, 0.5],
+	"ShutterRed": ["painted_metal_shutter", 1.5, 0.8, 0.5],
+	"ShutterGreen": ["painted_metal_shutter", 1.5, 0.8, 0.5],
+	# Wollahbi's art-deco plaster
+	"WollahbiYellow": ["white_plaster_rough_01", 2.5, 0.7, 0.5],
+	"WollahbiYellowLight": ["white_plaster_rough_01", 2.5, 0.7, 0.5],
+	"WollahbiRed": ["white_plaster_rough_01", 2.5, 0.7, 0.5],
+	"WollahbiDarkRed": ["white_plaster_rough_01", 2.5, 0.7, 0.5],
+	"WollahbiOlive": ["white_plaster_rough_01", 2.5, 0.7, 0.5],
+	"WollahbiSlate": ["concrete_tile_facade", 2.5, 0.8, 0.5],
 }
 const PBR_DIR := "res://assets/textures/pbr/"
 var _pbr_avg := {}

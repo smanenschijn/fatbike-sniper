@@ -78,7 +78,7 @@ def _unwrap_together(objs, margin):
     bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.0, area_weight=0.0, scale_to_bounds=False)
     bpy.ops.uv.select_all(action='SELECT')
     bpy.ops.uv.average_islands_scale()
-    bpy.ops.uv.pack_islands(rotate=True, margin=margin)
+    bpy.ops.uv.pack_islands(rotate=True, margin=margin, margin_method='FRACTION')   # SCALED margins left 2% of the atlas used
     bpy.ops.object.mode_set(mode='OBJECT')
 
 
@@ -133,22 +133,41 @@ def _save(img, path):
     img.save_render(path)
 
 
-def bake(root, name, tex_dir, ground_box, templates=(), size=4096, ground_size=2048, samples=96, distance=3.0):
+def bake(root, name, tex_dir, ground_box, templates=(), size=4096, ground_size=2048, samples=96, distance=3.0,
+         ground_prefix=(), bld_chunks=1):
+    """ground_prefix: extra name prefixes of flat ground meshes (grass, paths) for the top-down atlas.
+    bld_chunks: split the buildings into this many atlases (south to north, equal surface area each), so a big
+    level keeps enough pixels per metre: at ~50 000 m2 per 4096 atlas the sills and awnings stay sharp."""
     statics = _static_meshes(root, templates)
-    ground = [o for o in statics if o.name.startswith(GROUND_PREFIX)]
+    ground = [o for o in statics if o.name.startswith(GROUND_PREFIX + tuple(ground_prefix))]
     blds = [o for o in statics if o not in ground]
     for o in statics:
         _add_lightmap_layer(o)
     for o in ground:
         _ground_uv(o, ground_box)
         o['ao'] = f'{name}_ao_ground'
-    _unwrap_together(blds, margin=0.0015)
-    for o in blds:
-        o['ao'] = f'{name}_ao_bld'
-    print(f'[ao] {len(ground)} ground + {len(blds)} building meshes')
+    area = {o: sum(p.area for p in o.data.polygons) * o.matrix_world.to_scale().x ** 2 for o in blds}
+    order = sorted(blds, key=lambda o: o.matrix_world.translation.y)
+    chunks, acc, per = [[]], 0.0, sum(area.values()) / bld_chunks
+    for o in order:
+        if acc >= per * len(chunks) and len(chunks) < bld_chunks:
+            chunks.append([])
+        chunks[-1].append(o)
+        acc += area[o]
+    jobs = []
+    for i, ch in enumerate(chunks):
+        atlas = f'{name}_ao_bld' + (str(i) if bld_chunks > 1 else '')
+        _unwrap_together(ch, margin=0.0008)
+        for o in ch:
+            o['ao'] = atlas
+        jobs.append((ch, atlas, (size, size)))
+    print(f'[ao] {len(ground)} ground + {len(blds)} building meshes in {len(chunks)} atlas(es)')
     os.makedirs(tex_dir, exist_ok=True)
-    for objs, atlas, px in ((ground, f'{name}_ao_ground', ground_size), (blds, f'{name}_ao_bld', size)):
-        img = bpy.data.images.new(atlas, px, px, alpha=False, float_buffer=False)
+    # the ground atlas follows the ground box's aspect, its longest side ground_size px
+    gw, gh = ground_box[2], ground_box[3]
+    gpx = (ground_size, round(ground_size * gh / gw)) if gw >= gh else (round(ground_size * gw / gh), ground_size)
+    for objs, atlas, px in [(ground, f'{name}_ao_ground', gpx)] + jobs:
+        img = bpy.data.images.new(atlas, px[0], px[1], alpha=False, float_buffer=False)
         img.colorspace_settings.name = 'Non-Color'
         _bake(objs, img, distance, samples)
         _save(img, os.path.join(tex_dir, atlas + '.png'))
