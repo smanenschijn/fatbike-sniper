@@ -50,7 +50,7 @@ static var MAPS := {
 	"donut": {
 		"label": "HENRI DONUTPLEIN", "sub": "Nijverdal: de galerij, het gemeentehuis en een ijsje bij Henri",
 		"model": "res://assets/models/dunant.glb", "legend": "Legende van het Donutplein",
-		"center": B(-1.5, 3.5), "ring": 9.5, "tight_routes": true, "sun": Vector3(-0.55, 0.55, 0.62),
+		"center": B(-1.5, 3.5), "ring": 9.5, "tight_routes": true, "sun": Vector3(-0.9, 0.55, 0.35),
 		"entries": [
 			# the red road between the tower and the shop row
 			{"name": "west", "spawn": B(-18.5, 58), "mouth": B(-18.5, 17), "weight": 2.5},

@@ -19,7 +19,7 @@ import sys
 
 import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(__file__))
 import lib  # noqa: E402
@@ -91,13 +91,35 @@ def mats():
 
 # ------------------------------------------------------------------------------------------- helpers
 
-def shell(name, mat, keep, k=1.02, center=None, scale=None, seg=48, rings=24):
-    """A cut-out spherical shell around the head (hair caps, bobs, ...). keep(x, y, z) uses unit coords."""
+def shell(name, mat, keep, k=1.02, center=None, scale=None, seg=48, rings=24, edge=None):
+    """A cut-out spherical shell around the head (hair caps, bobs, ...). keep(x, y, z) uses unit coords.
+    edge(x, y, z) (optional, < 0 = keep) is cut exactly along its zero line, for a smooth hairline."""
     c = center or HC
     o = sphere(name, HEAD_R * k, c, mat, scale=scale or HEAD_SCALE, seg=seg, rings=rings)
     bm = bmesh.new()
     bm.from_mesh(o.data)
     R = HEAD_R * k
+    if edge:
+        val = {v: edge(v.co.x / R, v.co.y / R, v.co.z / R) for v in bm.verts}
+        new = set()
+        for e in list(bm.edges):
+            a, b = e.verts
+            fa, fb = val[a], val[b]
+            if (fa < 0) != (fb < 0):
+                t = fa / (fa - fb)
+                if 0.02 < t < 0.98:
+                    nv = bmesh.utils.edge_split(e, a, t)[1]
+                    val[nv] = 0.0
+                    new.add(nv)
+                else:
+                    v0 = a if t <= 0.02 else b
+                    val[v0] = 0.0
+                    new.add(v0)
+        for f in list(bm.faces):
+            vs = [v for v in f.verts if v in new]
+            if len(vs) == 2 and not any(e.other_vert(vs[0]) is vs[1] for e in vs[0].link_edges):
+                bmesh.ops.connect_verts(bm, verts=vs)
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if sum(val[v] for v in f.verts) / len(f.verts) > 0], context='FACES')
     kill = [v for v in bm.verts if not keep(v.co.x / R, v.co.y / R, v.co.z / R)]
     bmesh.ops.delete(bm, geom=kill, context='VERTS')
     bm.to_mesh(o.data)
@@ -225,7 +247,9 @@ def build_hair(M, v):
     elif style in ('short', 'buzz', 'long', 'ponytail', 'bun', 'manbun', 'pigtails'):
         k = 1.01 if style == 'buzz' else 1.03
         hairline = 0.5 if style != 'buzz' else 0.58
-        p.append(shell('cap_hair', H, lambda x, y, z: z > -0.2 and (x < 0.3 or z > hairline) and no_ears(x, y, z), k=k))
+        # a smooth hairline that sweeps back at the temples (was a hard step at x = 0.3)
+        p.append(shell('cap_hair', H, lambda x, y, z: z > -0.2 and no_ears(x, y, z), k=k, seg=72, rings=36,
+                       edge=lambda x, y, z: x - 0.3 - 2.2 * max(0.0, z - hairline + 0.18) ** 1.5))
         if style == 'long':
             p.append(sphere('back', 0.17 * HS, hv(-0.11, 0, -0.14), H, scale=(0.55, 1.0, 1.6)))
             for s in (-1, 1):
@@ -269,6 +293,13 @@ def build_hair(M, v):
         p.append(brim)
         p.append(sphere('cap_button', 0.014 * HS, hv(-0.005, 0, 0.23), M['cap']))
         p.append(torus('cap_band', HEAD_R * 1.03, 0.006, hv(-0.005, 0, 0.065), M['trim'], segU=40, segV=6))
+        tilt = v.get('cap_tilt', 0.0)
+        if tilt:   # pushed back on the head, clear of the sculpted brows (rider_v2 SDF heads)
+            bpy.context.view_layer.update()   # location/rotation set as properties: refresh matrix_world first
+            piv = hv(-0.05, 0, 0.03)
+            R = Matrix.Translation(piv) @ Matrix.Rotation(-tilt, 4, 'Y') @ Matrix.Translation(-piv)
+            for o in (dome, brim, p[-2], p[-1]):
+                o.matrix_world = R @ o.matrix_world
     elif cap == 'flat':
         dome = shell('flatcap', M['cap'], lambda x, y, z: z > 0.0, k=1.08, center=hv(0.02, 0, 0.09), scale=(1.15, 1.04, 0.55))
         p.append(dome)

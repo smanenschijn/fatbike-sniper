@@ -120,6 +120,27 @@ func _ready() -> void:
 	Sfx.start_music()
 	show_title()
 	_parse_auto_args()
+	if OS.is_debug_build() and not _auto.has("shot"):
+		_add_fps_label()
+
+
+## Debug builds (scripts/ios-deploy.sh) show the frame rate top right, to check the graphics on the phone.
+var _fps_label: Label
+
+
+func _add_fps_label() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 100
+	add_child(layer)
+	_fps_label = Label.new()
+	_fps_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_fps_label.position = Vector2(-150, 8)
+	_fps_label.size = Vector2(140, 30)
+	_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fps_label.add_theme_font_size_override("font_size", 20)
+	_fps_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_fps_label.add_theme_constant_override("outline_size", 6)
+	layer.add_child(_fps_label)
 
 
 func _on_touch_fire(down: bool) -> void:
@@ -451,6 +472,8 @@ const DEMO_DIFF := {"spawn_interval": 1.4, "max_alive": 8, "attack_chance": 0.0,
 
 
 func _process(delta: float) -> void:
+	if _fps_label:
+		_fps_label.text = "%d fps" % Engine.get_frames_per_second()
 	var dt = minf(delta, 0.05)
 	if mode == "title" or mode == "ended":
 		demo_t += dt

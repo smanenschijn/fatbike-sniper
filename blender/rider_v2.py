@@ -475,9 +475,35 @@ def build_torso(M, v):
 
 # ------------------------------------------------------------------------------------------- head
 
+HEAD_SDF = __import__("os").environ.get("HEAD_SDF", "1") == "1"  # one sculpted signed-distance surface (blender/head_sdf.py), 2026-11-14
+HEAD_MH = False  # MakeHuman-topology heads (blender/head_mh.py): tried 2026-11-14, read as a real person, not Pixar
+
+
+def _sdf_head(M, v):
+    import head_sdf
+    F = head_sdf.Face(v)
+    p = head_sdf.build_face(M, v)
+    m = head_sdf.wpos(F.mc)
+    female, big = v['sex'] == 'f', v.get('build') == 'big'
+    jaw = (0.93, 1.0, 0.74) if female else ((1.08, 1.22, 0.86) if big else (1.0, 1.12, 0.8))
+    if v.get('earrings'):
+        for s in (-1, 1):
+            p.append(torus('earring', 0.02 * HS, 0.0035 * HS, hv(-0.008, s * 0.176, -0.075), M['gold'], rot=(math.pi / 2, 0, 0), segU=16, segV=6))
+    if v.get('braces'):
+        p.append(lib.box('braces', (0.006 * HS, 0.11 * HS, 0.005 * HS), m + V((0.006, 0, 0.009)) * HS, M['braces'], bevel=0.002))
+    v = dict(v, facial=None)   # facial hair is laid on the sculpt by head_sdf
+    p += _head_extras(M, v, jaw, m)
+    return join(p, 'Rider_Head', pivot=(0.02, 0, 1.38))
+
+
 def build_head(M, v):
+    if HEAD_MH and v['id'] == 'V01':   # pilot
+        import head_mh
+        return head_mh.build_head(M, v)
     female, age = v['sex'] == 'f', v['age']
     big = v.get('build') == 'big'
+    if HEAD_SDF:
+        return _sdf_head(M, v)
     sk, sd = M['skin'], M['skin_dark']
     skin = [sphere('head', HEAD_R, HC, sk, scale=HEAD_SCALE * (0.97 if female else 1), seg=48, rings=24)]
     jaw = (0.93, 1.0, 0.74) if female else ((1.08, 1.22, 0.86) if big else (1.0, 1.12, 0.8))
@@ -504,9 +530,12 @@ def build_head(M, v):
         eyes.append((s, e))
     neck_r = 0.06 if female else (0.08 if big else 0.07)
     skin.append(capsule('neck', (0.0, 0, 1.31), (0.045, 0, 1.45), neck_r, neck_r * 0.97, sk))
-    face = join(skin, 'skin_tmp')
-    ck.remesh(face, 0.005, smooth=6, target=5500)
-    p = [face]
+    if META_HEAD:
+        p = []
+    else:
+        face = join(skin, 'skin_tmp')
+        ck.remesh(face, 0.005, smooth=6, target=5500)
+        p = [face]
     for s, e in eyes:
         p.append(sphere('eye', er, e, M['eye'], scale=(0.75, 1, 0.85), seg=20, rings=10))
         p.append(sphere('iris', 0.024 * HS, e + V((0.029, -s * 0.004, -0.004)) * HS, M['iris'], scale=(0.45, 1, 1), seg=16, rings=8))
@@ -544,6 +573,15 @@ def build_head(M, v):
                              M['braces'], bevel=0.001))
     p.append(sphere('lip_top', 0.05 * HS, m + V((0.014, 0, 0.03)) * HS, lip, scale=(0.3, 1.7, 0.2 if female else 0.17), seg=20, rings=10))
     p.append(sphere('lip_bot', 0.05 * HS, m + V((0.012, 0, -0.03)) * HS, lip, scale=(0.3, 1.55, 0.24 if female else 0.19), seg=20, rings=10))
+    p += _head_extras(M, v, jaw, m)
+    if META_HEAD:
+        p = _meta_face(M, skin, p, lip)
+    return join(p, 'Rider_Head', pivot=(0.02, 0, 1.38))
+
+
+def _head_extras(M, v, jaw, m):
+    """Facial hair and glasses (shared by the sphere heads and the SDF heads)."""
+    p = []
     facial = v.get('facial')
     if facial == 'goatee':
         gp = [hv(0.172, 0, -0.14), hv(0.166, 0, -0.168), hv(0.145, 0, -0.192)]
@@ -575,7 +613,70 @@ def build_head(M, v):
             p.append(torus('lens_rim', 0.038 * HS, 0.005 * HS, hv(0.19, s * 0.066, 0.03), M['glasses'], rot=(0, math.pi / 2, 0), segU=24, segV=6))
             p.append(tube('temple', hv(0.185, s * 0.1, 0.035), hv(0.0, s * 0.158, 0.035), 0.004 * HS, M['glasses'], seg=6))
         p.append(tube('bridge', hv(0.195, -0.028, 0.035), hv(0.195, 0.028, 0.035), 0.004 * HS, M['glasses'], seg=6))
-    return join(p, 'Rider_Head', pivot=(0.02, 0, 1.38))
+    return p
+
+
+# --------------------------------------------------------------------------- one-piece (Pixar-style) skin
+
+META_HEAD = False  # skin, ears and lips as one clay-smoothed surface with a carved mouth (was: blobs + stuck-on mouth)
+
+
+def _meta_face(M, skin, p, lip_mat):
+    """Melt the skin primitives (head, jaw, cheeks, nose, lids, neck) plus ears and lips into one smooth surface
+    the way clay blends, carve the mouth into it, and colour the inside of the mouth and the lips."""
+    import bmesh
+    take = [o for o in p if o.name.split('.')[0] in ('ear', 'lip_top', 'lip_bot')]
+    mouth = next(o for o in p if o.name.split('.')[0] == 'mouth')
+    rest = [o for o in p if o not in take and o is not mouth]
+    lips = [o for o in take if o.name.startswith('lip')]
+    keep = []   # join() consumes the parts; keep copies of the lips to colour by
+    for o in lips:
+        c = o.copy()
+        c.data = o.data.copy()
+        bpy.context.scene.collection.objects.link(c)
+        keep.append(c)
+    face = join(skin + take, 'skin')
+    ck.remesh(face, 0.004, smooth=3)
+    lips = keep
+    # carve the mouth: a deeper copy of the old mouth disc
+    cut = mouth.copy()
+    cut.data = mouth.data.copy()
+    bpy.context.scene.collection.objects.link(cut)
+    cut.scale = (cut.scale.x * 2.2, cut.scale.y * 1.0, cut.scale.z * 1.0)
+    cut.location = cut.location - V((0.018, 0, 0))
+    b = face.modifiers.new('mouth', 'BOOLEAN')
+    b.operation = 'DIFFERENCE'
+    b.object = cut
+    b.solver = 'EXACT'
+    lib.bake(face)
+    ck.remesh(face, 0.0032, smooth=0)
+    sm = face.modifiers.new('relax', 'LAPLACIANSMOOTH')   # clay-smooth the seams between the blobs, keep the volume
+    sm.lambda_factor = 0.6
+    sm.iterations = 12
+    sm.use_volume_preserve = True
+    sm.use_normalized = True
+    lib.bake(face)
+    d = face.modifiers.new('decimate', 'DECIMATE')
+    d.ratio = min(1.0, 7000 / lib.tri_count([face]))
+    lib.bake(face)
+    # materials: skin / mouth interior / lips (face centre inside the grown cutter or lip ellipsoids)
+    face.data.materials.clear()
+    for m in (M['skin'], M['mouth'], lip_mat):
+        face.data.materials.append(m)
+
+    def inside(o, pt, grow):
+        loc = o.matrix_world.inverted() @ pt
+        r = max(v.co.length for v in o.data.vertices) * grow
+        return loc.length < r
+    for poly in face.data.polygons:
+        c = face.matrix_world @ poly.center
+        if inside(cut, c, 1.12):
+            poly.material_index = 1
+        elif any(inside(l, c, 1.25) for l in lips):
+            poly.material_index = 2
+    for o in lips + [mouth, cut]:
+        bpy.data.objects.remove(o)
+    return [face] + rest
 
 
 def _cut(o, keep):
@@ -607,6 +708,7 @@ def _curls(M, n, keep, centre, r, spread=1.0, lift=0.0):
         blobs.append(ico('curl', random.uniform(*r), pos, M['hair'], subdiv=2))
     o = join(blobs, 'curls_tmp')
     ck.remesh(o, 0.0055, smooth=2, target=4000)
+    o.data.validate()
     return o
 
 
@@ -617,7 +719,7 @@ def build_hair(M, v):
     style = v['hair']
     if style not in ('broccoli', 'perm'):
         import build_riders
-        return build_riders.build_hair(M, v)
+        return build_riders.build_hair(M, dict(v, cap_tilt=0.28) if HEAD_SDF else v)
     p = []
     if style == 'broccoli':
         from build_riders import shell

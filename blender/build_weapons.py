@@ -121,15 +121,10 @@ def make_materials():
 
 # ================================================================ hands
 
-def grip_hand(c, axis, palm, grip_r, wrap_via, elbow, watch=False):
-    """A hand wrapped around a cylindrical grip, plus forearm to `elbow`."""
-    c, axis, wrap_via, elbow = V(c), V(axis).normalized(), V(wrap_via), V(elbow)
-    R = basis(palm, axis)
-    px, py = R.col[0].to_3d(), R.col[1].to_3d()
-    sign = 1 if py.dot(wrap_via) > 0 else -1
+def _toon_hand(c, axis, R, px, py, sign, grip_r, palm_c):
+    """The old cartoon hand: ellipsoid palm, torus fingers, capsule thumb."""
     sk = M['skin']
     p = []
-    palm_c = c + px * (grip_r + 0.02)
     p.append(orient_basis(sphere('palm', 0.05, mat=sk, scale=(0.5, 0.95, 1.15), seg=20, rings=12), R, palm_c))
     widths = (0.0115, 0.012, 0.0115, 0.0098)
     for i, w in enumerate(widths):
@@ -152,16 +147,40 @@ def grip_hand(c, axis, palm, grip_r, wrap_via, elbow, watch=False):
     t0 = palm_c - axis * 0.035 + py * (-sign) * 0.015
     t1 = c - axis * 0.05 + (px * math.cos(-sign * 1.9) + py * math.sin(-sign * 1.9)) * (grip_r + 0.012)
     p.append(capsule('thumb', t0, t1, 0.014, 0.012, sk))
-    # wrist + forearm
-    fdir = (elbow - palm_c).normalized()
-    wrist = palm_c + fdir * 0.07
-    p.append(capsule('wrist', palm_c + fdir * 0.01, wrist, 0.036, 0.032, sk))
-    p += sleeve(wrist, elbow, cuff_at=0.055 if watch else 0.03)
+    return p
+
+
+USE_MH_HANDS = True   # MakeHuman hands (blender/mh_hand.py); False = the old torus fingers
+
+
+def grip_hand(c, axis, palm, grip_r, wrap_via, elbow, watch=False, scale=1.0):
+    """A hand wrapped around a cylindrical grip, plus forearm to `elbow`."""
+    c, axis, wrap_via, elbow = V(c), V(axis).normalized(), V(wrap_via), V(elbow)
+    R = basis(palm, axis)
+    px, py = R.col[0].to_3d(), R.col[1].to_3d()
+    sign = 1 if py.dot(wrap_via) > 0 else -1
+    sk = M['skin']
+    p = []
+    if USE_MH_HANDS:
+        import mh_hand
+        objs, wrist0, _ = mh_hand.grip(c, axis, px, py * sign, grip_r, sk, M['nail'], sphere, scale=scale)
+        p += objs
+        fdir = (elbow - wrist0).normalized()
+        wrist = wrist0 + fdir * 0.03
+        p.append(capsule('wrist', wrist0 + fdir * 0.02, wrist + fdir * 0.02, 0.027 * scale, 0.031 * scale, sk))   # starts behind the MH wrist (its rim stuck out as a ring)
+        p += sleeve(wrist, elbow, cuff_at=0.055 if watch else 0.03)
+    else:
+        palm_c = c + px * (grip_r + 0.02)
+        p += _toon_hand(c, axis, R, px, py, sign, grip_r, palm_c)
+        fdir = (elbow - palm_c).normalized()
+        wrist = palm_c + fdir * 0.07
+        p.append(capsule('wrist', palm_c + fdir * 0.01, wrist, 0.036, 0.032, sk))
+        p += sleeve(wrist, elbow, cuff_at=0.055 if watch else 0.03)
     if watch:
-        w = torus('watch_strap', 0.036, 0.008, mat=M['watch_strap'], segU=24, segV=6, rz=0.012)
+        w = torus('watch_strap', 0.031 if USE_MH_HANDS else 0.036, 0.008, mat=M['watch_strap'], segU=24, segV=6, rz=0.012)
         orient_basis(w, basis(px, fdir), wrist + fdir * 0.02)
         p.append(w)
-        top = wrist + fdir * 0.02 - px * 0.038
+        top = wrist + fdir * 0.02 - px * (0.034 if USE_MH_HANDS else 0.038)   # on the strap, round the slimmer MH wrist
         face = cyl('watch_face', 0.018, 0.01, mat=M['watch_face'], seg=20)
         orient_basis(face, basis(fdir, -px), top)
         p.append(face)
@@ -401,7 +420,8 @@ def katapult():
             o.location = pivot + (V(o.location) - pivot) * K
             o.scale = V(o.scale) * K
     pouch_c = pivot + (pouch_c - pivot) * K
-    draw = grip_hand(pouch_c + V((-0.03, 0, 0.0)), (0, 0, -1), (0, -1, 0), 0.012, (1, 0, 0), (-0.42, -0.22, -0.2))
+    # the pouch hand sits close to the camera: smaller, and pinching (a looser curl) instead of a full fist
+    draw = grip_hand(pouch_c + V((-0.03, 0, 0.0)), (0, 0, -1), (0, -1, 0), 0.02, (1, 0, 0), (-0.42, -0.22, -0.2), scale=0.8)
     for o in draw:   # the hand on the pouch is its own part: it follows the pouch when drawing (weapons.gd)
         o['draw_arm'] = True
     hands = grip_hand((0, 0, -0.045), (0, 0, -1), (0, 1, 0), 0.02, (1, 0, 0), (-0.27, 0.13, -0.33), watch=True) + draw
@@ -860,7 +880,7 @@ def build_viewmodel(key):
         o = join(objs, name, pivot)
         lib.set_parent(o, root)
     for o in hands:   # smooth the hands; the sleeves are dense enough already
-        if not o.name.startswith(('cuff', 'sleeve')):
+        if not o.name.startswith(('cuff', 'sleeve', 'mh_hand')):
             lib.bake(subsurf(o, 1))
     draw = [o for o in hands if o.get('draw_arm')]
     rest = [o for o in hands if not o.get('draw_arm')]
