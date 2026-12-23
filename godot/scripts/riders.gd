@@ -49,6 +49,8 @@ var knives: Array = []
 var spawn_timer := 1.0
 var retaliate_cooldown := 0.0
 var _next_id := 0
+var bowl_chain := 0        # > 0 while a sliding bike knocks someone over (Winter): how many it already took
+var plunge := false       # this one goes straight down, into a hole in the ice
 var force_variant := ""   # dev: everybody is this variant (e.g. "V01", via --rider=V01)
 
 var _bike_tpl: Node3D
@@ -485,6 +487,8 @@ func _spawn_on(type: String, curve: Curve3D, attack_point, speed_mul: float) -> 
 		"bob": randf() * 10.0, "spheres": spheres,
 	})
 	add_child(r.root)
+	if effects.ice:
+		Winter.light_actor(r.root)
 	_place(r, 0.0)
 	list.append(r)
 	if type == "boss":
@@ -525,6 +529,15 @@ func _place(r: Dictionary, dt: float) -> void:
 	if dt > 0:
 		var target_roll = clampf((dy / dt) * r.speed * 0.045, -0.4, 0.4)
 		r.roll += (target_roll - r.roll) * minf(1.0, dt * 5.0)
+		if effects.ice:   # fat tyres on ice: the tail swings out in every bend and throws up powder
+			var want := clampf((dy / dt) * r.speed * 0.075, -0.75, 0.75) + sin(r.bob * 0.23) * 0.06
+			r.slip = lerpf(r.get("slip", 0.0), want, minf(1.0, dt * 3.5))
+			root.rotation.y = yaw + r.slip
+			if absf(r.slip) > 0.16 and hop_y < 0.05 and randf() < dt * 40.0 * absf(r.slip) and root.position.distance_to(player_eye) < 32.0:
+				var back := Vector3(-cos(root.rotation.y), 0, sin(root.rotation.y))
+				var side := Vector3(back.z, 0, -back.x) * -signf(r.slip)
+				effects._spawn("puff", Color(0.88, 0.94, 1.0, 0.55), randf_range(0.18, 0.4), root.position + back * 0.45 + Vector3(0, 0.1, 0),
+					side * randf_range(1.0, 2.6) + Vector3(0, randf_range(0.6, 1.6), 0), randf_range(0.45, 0.8), 2.4, 2.0)
 	r.bob += dt * r.speed * 1.3
 	var pivot: Node3D = r.pivot
 	pivot.rotation = Vector3(-r.roll, 0, r.wheelie + hop_pitch + (sin(r.bob * 0.6) * 0.06 if r.wheelie > 0 else 0.0))
@@ -596,6 +609,10 @@ func step(dt: float, diff: Dictionary, elapsed: float) -> void:
 			r.shout_timer = randf_range(4, 8)
 			if dist < 40:
 				var lines: Array = Config.BOSS_SHOUTS if r.type == "boss" else (Config.SHOUTS.get(r.age, Config.SHOUTS.any) if randf() < 0.55 else Config.SHOUTS.any)
+				if r.has("lines"):   # La Stoeris' staff
+					lines = r.lines
+				elif Config.MAP.has("shouts") and r.type != "boss" and randf() < 0.45:   # the square's own (the Oude Markt's ban)
+					lines = Config.MAP.shouts
 				effects.bubble(r.root, Vector3(0, 2.5, 0), lines.pick_random())
 				if not r.anims.is_empty() and randf() < 0.6:
 					RiderAnim.react(r.anims[0], "ShakeFist")
@@ -714,6 +731,8 @@ func knock_off(r: Dictionary, dir: Vector3, power := 6.0, explode := false) -> v
 		var center = body.global_transform * Vector3(-0.1, 1.1, 0)
 		var up = randf_range(9, 10.5) if explode else randf_range(6.5, 7.5)
 		var vel = (push + carry) * 0.7 + Vector3(0, up, 0)
+		if plunge:
+			vel = Vector3(vel.x * 0.12, up * 0.75, vel.z * 0.12)
 		# a backflip in the direction he flies (head first), with a bit of twist: no random tumbling
 		var flat_v = Vector3(vel.x, 0, vel.z)
 		var axis = Vector3.UP.cross(flat_v.normalized()) if flat_v.length() > 0.1 else Vector3.UP.cross(fwd)
@@ -733,6 +752,9 @@ func knock_off(r: Dictionary, dir: Vector3, power := 6.0, explode := false) -> v
 		if anim:   # rigged: the skeleton flails and lands as a starfish (RiderAnim), the debris only flies and rolls him over
 			RiderAnim.knocked(anim)
 			opts.on_land = RiderAnim.landed.bind(anim)
+		if effects.ice:
+			opts.bowl = bowl_chain
+			opts.life = 5.5
 		effects.add_debris(body, center, vel, spin, opts)
 	if r.boombox:
 		var bb: Node3D = r.boombox
@@ -748,7 +770,16 @@ func knock_off(r: Dictionary, dir: Vector3, power := 6.0, explode := false) -> v
 	(r.blob as Node3D).queue_free()
 	var bc = root.position + Vector3(0, 0.45, 0)
 	var tumble = fwd * randf_range(-7, 7) + Vector3(0, randf_range(-2, 2), 0)
-	effects.add_debris(root, bc, carry * 1.3 + push * 0.3 + Vector3(0, 8 if explode else 2, 0), tumble, {"radius": 0.4, "life": 3.6, "bounce": 0.3})
+	var bike_opts := {"radius": 0.4, "life": 3.6, "bounce": 0.3}
+	var bike_vel: Vector3 = carry * 1.3 + push * 0.3 + Vector3(0, 8 if explode else 2, 0)
+	if effects.ice:   # hardly any grip: the bike shoots on over the ice, spinning
+		bike_opts.bowl = bowl_chain
+		bike_opts.life = 5.5
+		bike_vel += carry * 0.7
+		if plunge:
+			bike_vel = Vector3(carry.x * 0.25, 0.5, carry.z * 0.25)
+		tumble = fwd * signf(tumble.x + tumble.z) * 5.0 + Vector3(0, [-6.0, 6.0].pick_random(), 0)
+	effects.add_debris(root, bc, bike_vel, tumble, bike_opts)
 	Sfx.knock_off()
 	for o in list:   # the others get a fright
 		if o.id != r.id and not o.anims.is_empty() and (o.root as Node3D).position.distance_to(root.position) < 12.0:

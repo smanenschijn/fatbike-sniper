@@ -72,12 +72,16 @@ var _name_card: VBoxContainer
 var _skip: Label
 var _cinematic := false
 var _fade: ColorRect
+var _font_ammo: Font
 var _fade_tw: Tween
 
 
 func _ready() -> void:
 	font = load("res://assets/fonts/Bangers-Regular.ttf")
 	font_ui = load("res://assets/fonts/Nunito.ttf")
+	# Bangers has no ∞, and on the web there is no system font to fall back on. Only here: it makes lines taller.
+	_font_ammo = font.duplicate()
+	_font_ammo.fallbacks = [font_ui]
 	touch = Config.is_touch()
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -188,7 +192,7 @@ func _logo(parent: Node) -> void:
 
 func _screen() -> Control:
 	var bg = ColorRect.new()
-	bg.color = Color(0, 0, 0, 0.62)
+	bg.color = Color(0, 0, 0, 0.42)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(bg)
 	var scroll = ScrollContainer.new()
@@ -457,8 +461,10 @@ func set_cinematic(on: bool) -> void:
 		tw.tween_property(bar, "custom_minimum_size:y", root.size.y * 0.11 if on else 0.0, 0.6)
 
 
-func show_boss(on: bool) -> void:
+func show_boss(on: bool, title := "") -> void:
 	_boss_box.visible = on
+	if title != "":
+		(_boss_box.get_child(0) as Label).text = title
 	_timer.visible = not on and not _cinematic
 
 
@@ -483,6 +489,11 @@ func boss_card(title: String, sub: String) -> void:
 
 func show_game(on: bool) -> void:
 	game_ui.visible = on
+
+
+## The bullet camera wants a clean picture.
+func game_dim(on: bool) -> void:
+	game_ui.modulate.a = 0.0 if on else 1.0
 
 
 func set_score(s: int) -> void:
@@ -548,6 +559,8 @@ func set_weapons(st: Dictionary) -> void:
 			var ammo = "∞" if w.mag < 0 else ("%d/%s" % [w.ammo, "∞" if w.reserve < 0 else str(w.reserve)])
 			for t in [[str(i + 1), 14, YELLOW], [w.name, 22, Color.WHITE], [ammo, 24, YELLOW]]:
 				var lb = _label(t[0], t[1], t[2], 4)
+				if t[0] == ammo:
+					lb.add_theme_font_override("font", _font_ammo)
 				lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				v.add_child(lb)
 			p.add_child(v)
@@ -690,7 +703,7 @@ func _build_home() -> void:
 	var info = _button("? INFO", 20, true)
 	info.pressed.connect(func(): Sfx.click(); show_info(true))
 	small.add_child(info)
-	var music = _button("♪ MUZIEK", 20, true)
+	var music = _button("MUZIEK", 20, true)
 	music.pressed.connect(func(): music_toggle.emit())
 	small.add_child(music)
 	_home.add_child(small)
@@ -704,8 +717,11 @@ func _build_info() -> void:
 	var controls = "Slepen: rondkijken\nTik op een fatbiker: schieten\nVUUR: schiet op het vizier (vasthouden\nvoor de IJSMACHINE)\nWapens aantikken, ZOOM voor de sniper\nBullet time: knop linksonder" if touch \
 		else "Muis: richten\nLinkermuisknop: schieten\nRechtermuisknop of Shift: inzoomen\n1-5 of scrollwiel: wapen wisselen\nIJSMACHINE: knop ingedrukt houden\nR: herladen   Esc: pauze   M: muziek\nB of spatie: bullet time\nF11 of ⌘F: schermvullend"
 	cards.add_child(_card("BESTURING", controls))
-	cards.add_child(_card("PUNTEN", "Fatbiker van z'n fiets +100\nHeadshot +50   Wheelie-gozer x2\nMeerdere in één schot +100 per extra\nMes uit de lucht schieten +150\nSpeaker-baas +500 (3 treffers)\nFATBIKETRON: fiets eraf +500, winst +5000"))
+	cards.add_child(_card("PUNTEN", "Fatbiker van z'n fiets +100\nHeadshot +50   Wheelie-gozer x2\nMeerdere in één schot +100 per extra\nMes uit de lucht schieten +150\nSpeaker-baas +500 (3 treffers)\nFATBIKETRON: fiets eraf +500, winst +5000\nLA STOERIS: pod/accu +500, winst +5000"))
 	_info.add_child(cards)
+	var osm = _label("Oude Markt naar kaartdata © OpenStreetMap-bijdragers (ODbL)", 16, Color(1, 1, 1, 0.6), 0, true)
+	osm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_info.add_child(osm)
 	var close = _button("‹ TERUG", 30, true)
 	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	close.pressed.connect(func(): Sfx.click(); show_info(false))
@@ -935,7 +951,7 @@ func show_end(reason: String, rank: String, mode_label: String, score: int, stat
 	var acc = roundi(100.0 * stats.hits / stats.shots) if stats.shots > 0 else 0
 	for pair in [["Van de fiets", stats.kills], ["Headshots", stats.headshots], ["Nauwkeurigheid", "%d%%" % acc],
 			["Messen geraakt", stats.knives], ["Beste combo", "%dx" % stats.best_multi],
-			["Fatbiketron", ("VERSLAGEN!" if stats.get("boss_win", false) else "%d/6 delen" % stats.get("boss_parts", 0)) if stats.get("boss_on", true) else "UIT"]]:
+			[stats.get("boss_label", "Fatbiketron"), ("VERSLAGEN!" if stats.get("boss_win", false) else "%d/%d delen" % [stats.get("boss_parts", 0), stats.get("boss_parts_total", 6)]) if stats.get("boss_on", true) else "UIT"]]:
 		var v = VBoxContainer.new()
 		v.add_child(_label(pair[0], 15, Color("fff8ea"), 0, true))
 		v.add_child(_label(str(pair[1]), 28, YELLOW, 4))

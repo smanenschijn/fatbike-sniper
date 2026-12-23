@@ -44,12 +44,18 @@ func load_map() -> void:
 	square = _instance(Config.MAP.model, Vector3.ZERO)
 	restyle(square)
 	apply_ao(square)
+	add_leaves(square)
 	_merge_static(square)
 	_sit_at(square)
 	aim_sun(Config.MAP.sun)
+	set_mood(Config.MAP.get("mood", "day"))
 	if not ijsje_fall.is_empty():
 		reset_ijsje()
 	loaded.emit()
+
+
+func pigeons() -> Array:
+	return _pigeons
 
 
 func is_adventure() -> bool:
@@ -76,6 +82,7 @@ func load_adventure() -> void:
 	models.route = _instance("res://assets/models/route.glb", Config.AP("route", [0, 0]))
 	models.donut = _instance(Config.MAPS.donut.model, Config.AP("donut", [0, 0]))
 	models.wollahbi = _instance(Config.MAPS.wollahbi.model, Config.AP("wollahbi", [0, 0]))
+	models.oudemarkt = _instance(Config.MAPS.oudemarkt.model, Config.AP("oudemarkt", [0, 0]))
 	# 't Pleintje's north street is closed by a row at y = 56; the Donutplein's east road by "Cap_E"
 	for n in models.pleintje.find_children("StreetN_*", "Node3D", true, false):
 		var gp := (n as Node3D).global_position
@@ -86,13 +93,32 @@ func load_adventure() -> void:
 		var cap = models.donut.find_child(nm, true, false)
 		if cap:
 			cap.queue_free()
+	# ... and Wollahbi's park opens to the north, to Enschede: the hedges go, and the trees on the way
+	for nm in ["Hedge_Park_N*", "Hedge_Prom_W*"]:   # (Blender may number them: Hedge_Park_N_001)
+		for h in models.wollahbi.find_children(nm, "", true, false):
+			h.queue_free()
+	for c in models.oudemarkt.find_children("Cap_ParkS*", "", true, false):   # Wollahbi's park lies there instead
+		c.queue_free()
+	var path := (Config.ADVENTURE.leg3.walk[0][1] as Array).map(func(q): return Config.AP("wollahbi", q))
+	for tr in models.wollahbi.find_children("Tree*", "Node3D", true, false):
+		var tp := (tr as Node3D).global_position
+		for i in path.size() - 1:
+			var a: Vector3 = path[i]
+			var b: Vector3 = path[i + 1]
+			var ab := b - a
+			var u := clampf((tp - a).dot(ab) / maxf(ab.length_squared(), 1e-6), 0.0, 1.0)
+			if Vector2(tp.x, tp.z).distance_to(Vector2((a + ab * u).x, (a + ab * u).z)) < 3.2:
+				tr.queue_free()
+				break
 	for m in models.values():
 		restyle(m)
 		apply_ao(m)
+		add_leaves(m)
 		_merge_static(m)
 	square = models.pleintje
 	_sit_at(square)
 	aim_sun(Config.MAPS.pleintje.sun)
+	set_mood("day")
 	if not ijsje_fall.is_empty():
 		reset_ijsje()
 	loaded.emit()
@@ -130,11 +156,19 @@ func _instance(path: String, at: Vector3) -> Node3D:
 	if chair:
 		chair.free()
 	_dress(m)
-	# static collision for shots (trimesh per mesh)
+	# static collision for shots (trimesh per mesh); fake light and the party decorations are left out
 	for mi in m.find_children("*", "MeshInstance3D", true, false):
 		var mesh = mi as MeshInstance3D
+		if _is_fake_light(mesh):
+			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			continue
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if _in_party(mesh, m) or String(mesh.name).begins_with("Guest_") or String(mesh.name).begins_with("Fan_"):   # bullets fly past the terrace guests
+			continue
 		mesh.create_trimesh_collision()
+	var party = m.find_child("Feest", true, false)
+	if party:
+		(party as Node3D).visible = false
 	var c := Coaster.from_model(m)
 	if c:
 		m.set_meta("coaster", c)
@@ -189,7 +223,7 @@ const PBR := {
 	"Stoeptegels": ["square_concrete_pavers", 2.0, 0.9, 0.65],
 	"PaversSalmon": ["herringbone_pavement_03", 2.0, 1.0, 0.75],
 	"BrickRed": ["red_bricks_04", 2.0, 0.9, 0.65],
-	"BrickBrown": ["medieval_red_brick", 2.0, 0.9, 0.65],
+	"BrickBrown": ["medieval_red_brick", 2.0, 0.9, 0.65, Color("8a5c48")],
 	"BrickYellow": ["red_bricks_04", 2.0, 0.9, 0.65],
 	"BrickOrange": ["large_red_bricks", 2.4, 0.9, 0.65],
 	"GreyBrick": ["brick_wall_02", 2.0, 0.9, 0.65],
@@ -224,10 +258,30 @@ const PBR := {
 	"WollahbiDarkRed": ["white_plaster_rough_01", 2.5, 0.7, 0.5],
 	"WollahbiOlive": ["white_plaster_rough_01", 2.5, 0.7, 0.5],
 	"WollahbiSlate": ["concrete_tile_facade", 2.5, 0.8, 0.5],
+	# the Oude Markt
+	"KlinkersOudeMarkt": ["red_brick_pavers", 1.8, 0.9, 0.7, Color("6c5154")],   # the Oude Markt's dark mauve-brown brick (photos)
+	"PlasterPink": ["white_plaster_rough_01", 2.5, 0.6, 0.5],
+	"PlasterGreyOM": ["white_plaster_rough_01", 2.5, 0.6, 0.5],
+	"PlasterOchre": ["white_plaster_rough_01", 2.5, 0.6, 0.5],
+	"BrickDarkPaint": ["brick_wall_02", 2.0, 0.9, 0.6],
 }
 const PBR_DIR := "res://assets/textures/pbr/"
 var _pbr_avg := {}
 var _pbr_mats := {}
+
+
+## The winter square's own surfaces: "Snow" and "IceSurface" (see Winter).
+var _winter_mats := {}
+
+
+func _winter_material(nm: String) -> ShaderMaterial:
+	if not _winter_mats.has(nm):
+		var sm := ShaderMaterial.new()
+		sm.resource_name = nm
+		sm.shader = load("res://scripts/%s.gdshader" % ("ice" if nm == "IceSurface" else "snow"))
+		sm.set_shader_parameter("detail_tex", load("res://assets/textures/ice_detail.png"))
+		_winter_mats[nm] = sm
+	return _winter_mats[nm]
 
 
 func restyle(m: Node3D) -> void:
@@ -239,6 +293,9 @@ func restyle(m: Node3D) -> void:
 			continue
 		for si in mi.mesh.get_surface_count():
 			var mat := mi.get_active_material(si) as BaseMaterial3D
+			if mat and (mat.resource_name == "Snow" or mat.resource_name == "IceSurface"):
+				mi.set_surface_override_material(si, _winter_material(mat.resource_name))
+				continue
 			if mat == null or not PBR.has(mat.resource_name):
 				continue
 			if not _pbr_mats.has(mat.resource_name):
@@ -262,6 +319,9 @@ func _pbr_material(src: BaseMaterial3D) -> ShaderMaterial:
 			var px := img.get_pixel(0, 0).srgb_to_linear()
 			a = [px.r, px.g, px.b]
 		target *= Vector3(a[0], a[1], a[2])
+	if def.size() > 4:   # an explicit colour: what the real paving looks like
+		var tc: Color = (def[4] as Color).srgb_to_linear()
+		target = Vector3(tc.r, tc.g, tc.b)
 	var avg: Array = _pbr_avg.pbr[sid]
 	var m := ShaderMaterial.new()
 	m.resource_name = src.resource_name
@@ -277,6 +337,83 @@ func _pbr_material(src: BaseMaterial3D) -> ShaderMaterial:
 	m.set_shader_parameter("metal", src.metallic)
 	m.set_shader_parameter("ao_light_affect", AO_LIGHT_AFFECT)
 	return m
+
+
+## Real leaves on the trees: the crowns are smooth blobs (material "TreeLeaves"), so stick a coat of leaf clusters on
+## them, one MultiMesh per crown mesh, shared by every tree that uses it. The blob stays as the dark inside.
+## Not on the web: that build is limited by draw calls.
+var _leaf_sets := {}      # mesh -> MultiMesh
+var _leaf_mats := {}
+const LEAF_DENSITY := 15.0   # clusters per square metre of crown
+const LEAF_MAX := 1500
+
+
+func add_leaves(m: Node3D) -> void:
+	if OS.has_feature("web"):
+		return
+	for node in m.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for si in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(si) as BaseMaterial3D
+			if mat == null or not mat.resource_name.begins_with("TreeLeaves"):
+				continue
+			var key := "%d|%d" % [mi.mesh.get_instance_id(), si]
+			if not _leaf_sets.has(key):
+				_leaf_sets[key] = _leaf_multimesh(mi.mesh.surface_get_arrays(si), mi.global_basis.get_scale().x)
+			if _leaf_sets[key] == null:
+				continue
+			if not _leaf_mats.has(mat.resource_name):
+				var lm := ShaderMaterial.new()
+				lm.shader = load("res://scripts/leaves.gdshader")
+				lm.set_shader_parameter("leaf_tex", load("res://assets/textures/leaf_cluster.png"))
+				lm.set_shader_parameter("colour", mat.albedo_color if mat.albedo_color.get_luminance() < 0.9 else Color(0.33, 0.5, 0.2))
+				_leaf_mats[mat.resource_name] = lm
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = _leaf_sets[key]
+			mmi.material_override = _leaf_mats[mat.resource_name]
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # the blob throws the shadow
+			mmi.visibility_range_end = 62.0
+			mi.add_child(mmi)
+
+
+func _leaf_multimesh(arr: Array, scale: float) -> MultiMesh:
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var nr: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] else PackedInt32Array(range(v.size()))
+	var cum := PackedFloat32Array()
+	var area := 0.0
+	for i in range(0, idx.size(), 3):
+		area += (v[idx[i + 1]] - v[idx[i]]).cross(v[idx[i + 2]] - v[idx[i]]).length() * 0.5
+		cum.append(area)
+	if area <= 0.0:
+		return null
+	var rng := RandomNumberGenerator.new()
+	rng.seed = v.size()
+	var n := mini(LEAF_MAX, int(area * scale * scale * LEAF_DENSITY))
+	var q := QuadMesh.new()
+	q.size = Vector2(0.52, 0.52) / maxf(scale, 0.01)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = q
+	mm.instance_count = n
+	for i in n:
+		var t := cum.bsearch(rng.randf() * area) * 3
+		t = mini(t, idx.size() - 3)
+		var a := rng.randf()
+		var b := rng.randf()
+		if a + b > 1.0:
+			a = 1.0 - a
+			b = 1.0 - b
+		var p: Vector3 = v[idx[t]] + (v[idx[t + 1]] - v[idx[t]]) * a + (v[idx[t + 2]] - v[idx[t]]) * b
+		var nn: Vector3 = nr[idx[t]].lerp(nr[idx[t + 1]], a).normalized()
+		var side := nn.cross(Vector3.UP if absf(nn.y) < 0.95 else Vector3.RIGHT).normalized()
+		var bs := Basis(side, nn.cross(side), nn) * Basis(Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), 0).normalized(), rng.randf_range(0.15, 0.85)) * Basis(Vector3.BACK, rng.randf() * TAU)
+		mm.set_instance_transform(i, Transform3D(bs.scaled_local(Vector3.ONE * rng.randf_range(0.75, 1.3)), p + nn * rng.randf_range(-0.02, 0.12) / scale))
+		mm.set_instance_custom_data(i, Color(clampf(0.5 + nn.y * 0.35 + rng.randf_range(-0.2, 0.2), 0, 1), rng.randf(), 0, 0))
+	return mm
 
 
 ## Baked ambient occlusion (blender/bake_ao.py): meshes tagged with an 'ao' extra get that greyscale atlas
@@ -337,23 +474,35 @@ func _keep_separate(n: Node, root: Node) -> bool:
 	if n is GeometryInstance3D and (n as GeometryInstance3D).material_override:   # the gracht's water shader
 		return true
 	while n and n != root:
-		if n.is_queued_for_deletion() or not (n as Node3D).visible or "Parasol" in n.name or n is Coaster or n.name.begins_with("Duck_") or n.name.begins_with("Pigeon_"):
+		if n.is_queued_for_deletion() or not (n as Node3D).visible or "Parasol" in n.name or n is Coaster or n.name.begins_with("Duck_") or n.name.begins_with("Pigeon_") \
+				or n.name.begins_with("Snowman_") or n.name.begins_with("Fan_") or n.name == "Mill_Sails" or n.name == "Ice_Surface":
 			return true
 		n = n.get_parent()
 	return false
 
 
-## Level dressing that glTF can't carry: baked AO (trees) in the vertex colours, the gracht's water shader, the ducks.
+## Level dressing that glTF can't carry: baked AO (trees) in the vertex colours, the gracht's water shader, the ducks,
+## and at dusk the fake light (additive washes and pools) and the warm glow of lit rooms.
 func _dress(m: Node3D) -> void:
 	for mi in m.find_children("*", "MeshInstance3D", true, false):
 		var mesh := (mi as MeshInstance3D).mesh
 		if mesh == null:
 			continue
 		for si in mesh.get_surface_count():
-			if mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_COLOR:
-				var mat := mesh.surface_get_material(si) as BaseMaterial3D
-				if mat:
-					mat.vertex_color_use_as_albedo = true
+			var mat := mesh.surface_get_material(si) as BaseMaterial3D
+			if mat and mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_COLOR:
+				mat.vertex_color_use_as_albedo = true
+			if mat == null:
+				continue
+			var nm := mat.resource_name
+			if nm.begins_with("NeonWash") or nm.begins_with("LightPool"):
+				_fake_light(mat)
+			elif nm.begins_with("Neon"):   # tubes: bright enough to bloom, not so bright they burn out to white
+				mat.emission_energy_multiplier = 3.2
+			elif nm == "WindowInteriorLit" or nm == "ShopInteriorLit":
+				mat.emission_enabled = true
+				mat.emission = Color(1.0, 0.76, 0.5)
+				mat.emission_energy_multiplier = 1.25 if nm == "WindowInteriorLit" else 1.7
 	var water := m.find_child("Gracht_Water", true, false) as MeshInstance3D
 	if water:
 		water.material_override = _water()
@@ -362,6 +511,49 @@ func _dress(m: Node3D) -> void:
 		_ducks.append({"node": n, "home": n.position, "phase": randf() * TAU, "r": randf_range(0.6, 1.4)})
 	for pg in m.find_children("Pigeon_*", "Node3D", true, false):
 		_pigeons.append({"node": pg, "yaw": (pg as Node3D).rotation.y, "phase": randf() * TAU, "rate": randf_range(2.5, 4.5)})
+
+
+## Fake light: an unshaded colour added on top of whatever is behind it, its strength in the vertex alpha
+## (blender/build_oudemarkt.py: washes up the facades from the neon, pools under lamps and in front of the cafes).
+func _fake_light(mat: BaseMaterial3D) -> void:
+	if mat.has_meta("fake_light"):
+		return
+	mat.set_meta("fake_light", true)
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.vertex_color_use_as_albedo = true
+	mat.emission_enabled = false
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.disable_receive_shadows = true
+	var c := mat.albedo_color
+	mat.albedo_color = Color(c.r, c.g, c.b, 1.0) * (1.1 if mat.resource_name.begins_with("LightPool") else 1.6)
+
+
+func _is_fake_light(mi: MeshInstance3D) -> bool:
+	var n := String(mi.name)
+	if n.begins_with("Wash_") or n.begins_with("Pool_"):
+		return true
+	var mat := mi.mesh.surface_get_material(0) if mi.mesh and mi.mesh.get_surface_count() > 0 else null
+	return mat != null and mat.has_meta("fake_light")
+
+
+func _in_party(n: Node, root: Node) -> bool:
+	while n and n != root:
+		if String(n.name) == "Feest":
+			return true
+		n = n.get_parent()
+	return false
+
+
+## The liberation party on the Oude Markt: flags out, bunting across the square.
+func show_party(on: bool) -> void:
+	for m in ([square] if models.is_empty() else models.values()):
+		if m == null:
+			continue
+		var party = m.find_child("Feest", true, false)
+		if party:
+			(party as Node3D).visible = on
 
 
 func _water() -> ShaderMaterial:
@@ -410,12 +602,45 @@ const SUN_COLOR := Color("ffcf9a")
 const SUN_ENERGY := 2.6
 const AMBIENT := 0.7
 const FOG := Color("e8dccb")
+## The light of a square: "day" (late afternoon, every square so far) or "dusk" (the Oude Markt: the sun just
+## above the roofs, a violet sky with a pink horizon, the neon on). Sky colours feed sky.gdshader.
+const MOODS := {
+	# 't Pleintje just after a shower: a low golden sun, a clean blue sky and big clouds moving off
+	"shower": {"elev": 21.0, "sun_color": Color(1.0, 0.79, 0.52), "sun_energy": 2.7, "ambient": 0.95, "amb_color": Color("86a8e0"),
+		"amb_sky": 0.55, "fog": Color(0.86, 0.78, 0.66), "fog_density": 0.0022, "glow": 0.5, "glow_threshold": 1.1, "glow_bloom": 0.04, "exposure": 1.05,
+		"sky": {"zenith": Color(0.12, 0.36, 0.74), "horizon": Color(0.98, 0.84, 0.66), "sun_glow": Color(1.0, 0.6, 0.28),
+			"cloud_lit": Color(1.0, 0.9, 0.76), "cloud_shade": Color(0.4, 0.46, 0.64), "ground": Color(0.42, 0.36, 0.30), "cloud_cover": 0.62, "stars": 0.0, "aurora": 0.0}},
+	# Wollahbi: a clear holiday sky, less glare on all that yellow
+	"park": {"elev": 27.0, "sun_color": Color(1.0, 0.86, 0.66), "sun_energy": 1.9, "ambient": 0.72, "amb_color": Color("86a8e0"),
+		"amb_sky": 0.5, "fog": Color(0.72, 0.8, 0.9), "fog_density": 0.0012, "glow": 0.3, "glow_threshold": 1.25, "glow_bloom": 0.02, "exposure": 0.95,
+		"sky": {"zenith": Color(0.08, 0.36, 0.82), "horizon": Color(0.7, 0.84, 0.94), "sun_glow": Color(1.0, 0.72, 0.42),
+			"cloud_lit": Color(1.0, 0.96, 0.9), "cloud_shade": Color(0.6, 0.68, 0.84), "ground": Color(0.42, 0.36, 0.30), "cloud_cover": 0.42, "stars": 0.0, "aurora": 0.0}},
+	"day": {"elev": SUN_ELEVATION, "sun_color": SUN_COLOR, "sun_energy": SUN_ENERGY, "ambient": AMBIENT, "amb_color": Color("86a8e0"),
+		"amb_sky": 0.55, "fog": FOG, "fog_density": 0.0016, "glow": 0.35, "glow_threshold": 1.2, "glow_bloom": 0.04, "exposure": 1.0,
+		"sky": {"zenith": Color(0.16, 0.44, 0.86), "horizon": Color(0.93, 0.88, 0.78), "sun_glow": Color(1.0, 0.66, 0.36),
+			"cloud_lit": Color(1.0, 0.93, 0.82), "cloud_shade": Color(0.55, 0.58, 0.74), "ground": Color(0.42, 0.36, 0.30), "cloud_cover": 0.55, "stars": 0.0, "aurora": 0.0}},
+	"dusk": {"elev": 10.0, "sun_color": Color(1.0, 0.64, 0.42), "sun_energy": 2.6, "ambient": 1.0, "amb_color": Color(0.55, 0.58, 0.9),
+		"amb_sky": 0.4, "fog": Color(0.38, 0.36, 0.52), "fog_density": 0.0015, "glow": 0.8, "glow_threshold": 1.05, "glow_bloom": 0.05, "exposure": 1.2,
+		"sky": {"zenith": Color(0.07, 0.11, 0.34), "horizon": Color(0.97, 0.64, 0.46), "sun_glow": Color(1.0, 0.5, 0.24),
+			"cloud_lit": Color(1.0, 0.7, 0.54), "cloud_shade": Color(0.32, 0.3, 0.5), "ground": Color(0.14, 0.12, 0.15), "cloud_cover": 0.45, "stars": 0.0, "aurora": 0.0}},
+	# DE ELFBIKETOCHT: blue hour in the frost, the last pink of the sun behind the mill, stars and a bit of northern light
+	"winter": {"elev": 7.0, "sun_color": Color(1.0, 0.62, 0.45), "sun_energy": 1.5, "ambient": 0.62, "amb_color": Color(0.4, 0.52, 0.86),
+		"amb_sky": 0.35, "fog": Color(0.2, 0.26, 0.42), "fog_density": 0.004, "glow": 0.8, "glow_threshold": 1.0, "glow_bloom": 0.04, "exposure": 1.0,
+		"sky": {"zenith": Color(0.03, 0.06, 0.2), "horizon": Color(0.3, 0.36, 0.58), "sun_glow": Color(0.62, 0.4, 0.36),
+			"cloud_lit": Color(0.44, 0.4, 0.56), "cloud_shade": Color(0.1, 0.15, 0.32), "ground": Color(0.2, 0.25, 0.36), "cloud_cover": 0.3, "stars": 1.0, "aurora": 1.0}},
+}
+var mood := "day"
+var _mood: Dictionary = MOODS.day
+var _sky_mat: ShaderMaterial
+var _sun_dir := Vector3(-0.8, 0.5, -0.33)
+var _mood_tween: Tween
 
 
 ## Point the sun at the square from the map's direction, but low in the sky like at five in the afternoon.
 func aim_sun(dir: Vector3) -> void:
+	_sun_dir = dir
 	var flat := Vector3(dir.x, 0.0, dir.z).normalized()
-	var e := deg_to_rad(SUN_ELEVATION)
+	var e := deg_to_rad(float(_mood.elev))
 	var d := flat * cos(e) + Vector3.UP * sin(e)
 	sun.look_at_from_position(d * 80.0, Vector3.ZERO, Vector3.UP)
 
@@ -424,6 +649,7 @@ func _build_environment() -> void:
 	var env = Environment.new()
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = load("res://scripts/sky.gdshader")
+	_sky_mat = sky_mat
 	var sky = Sky.new()
 	sky.sky_material = sky_mat
 	env.background_mode = Environment.BG_SKY
@@ -482,14 +708,78 @@ func fold_parasol(folded: bool) -> void:
 
 
 ## Evening falls for the fireworks show (and lifts again for the next round).
-func set_dusk(on: bool, secs := 1.5) -> void:
+func set_dusk(on: bool, secs := 1.5, depth := 1.0) -> void:
 	if _dusk_tween:
 		_dusk_tween.kill()
 	_dusk_tween = create_tween().set_parallel()
-	_dusk_tween.tween_property(env, "background_energy_multiplier", 0.18 if on else 1.0, secs)
-	_dusk_tween.tween_property(env, "ambient_light_energy", 0.3 if on else AMBIENT, secs)
-	_dusk_tween.tween_property(sun, "light_energy", 0.35 if on else SUN_ENERGY, secs)
-	_dusk_tween.tween_property(env, "fog_light_color", Color("1c2238") if on else FOG, secs)
+	_dusk_tween.tween_property(env, "background_energy_multiplier", lerpf(1.0, 0.18, depth) if on else 1.0, secs)
+	_dusk_tween.tween_property(env, "ambient_light_energy", lerpf(float(_mood.ambient), 0.3, depth) if on else float(_mood.ambient), secs)
+	_dusk_tween.tween_property(sun, "light_energy", lerpf(float(_mood.sun_energy), 0.35, depth) if on else float(_mood.sun_energy), secs)
+	_dusk_tween.tween_property(env, "fog_light_color", Color("1c2238") if on else (_mood.fog as Color), secs)
+
+
+## A mood from MOODS. The Compatibility renderer (web) adds the sun on top after encoding, so the same light burns out
+## there: less of everything, and a less blue fill.
+func _mood_def(id: String) -> Dictionary:
+	var d: Dictionary = MOODS[id]
+	if RenderingServer.get_current_rendering_method() != "gl_compatibility" or id in ["dusk", "winter"]:
+		return d
+	d = d.duplicate()
+	d.sun_energy *= 0.55
+	d.ambient *= 0.85
+	d.amb_color = (d.amb_color as Color).lerp(Color("c8b8a8"), 0.35)
+	return d
+
+
+## Change the light to a mood from MOODS over `secs` seconds (0: at once). The sky's radiance map is rebuilt for
+## every change, so the sky colours move in a few steps rather than every frame.
+func set_mood(id: String, secs := 0.0) -> void:
+	if not MOODS.has(id):
+		id = "day"
+	var from := _current_mood()
+	var to := _mood_def(id)
+	mood = id
+	_mood = to
+	if _mood_tween:
+		_mood_tween.kill()
+	if secs <= 0.0:
+		_apply_mood(from, to, 1.0)
+		return
+	_mood_tween = create_tween()
+	var steps := maxi(2, int(secs * 2.0))
+	_mood_tween.tween_method(func(k: float): _apply_mood(from, to, floorf(k * steps) / steps), 0.0, 1.0, secs)
+
+
+func _current_mood() -> Dictionary:
+	var sky := {}
+	for k in MOODS.day.sky:
+		sky[k] = _sky_mat.get_shader_parameter(k) if _sky_mat.get_shader_parameter(k) != null else MOODS.day.sky[k]
+	return {"elev": rad_to_deg(asin(clampf(sun.basis.z.y, -1.0, 1.0))),
+		"sun_color": sun.light_color, "sun_energy": sun.light_energy, "ambient": env.ambient_light_energy,
+		"amb_color": env.ambient_light_color, "amb_sky": env.ambient_light_sky_contribution, "fog": env.fog_light_color,
+		"fog_density": env.fog_density, "glow": env.glow_intensity, "glow_threshold": env.glow_hdr_threshold,
+		"glow_bloom": env.glow_bloom, "exposure": env.tonemap_exposure, "sky": sky}
+
+
+func _apply_mood(a: Dictionary, b: Dictionary, k: float) -> void:
+	var lf := func(key): return lerp(a[key], b[key], k)
+	sun.light_color = lf.call("sun_color")
+	sun.light_energy = lf.call("sun_energy")
+	env.ambient_light_energy = lf.call("ambient")
+	env.ambient_light_color = lf.call("amb_color")
+	env.ambient_light_sky_contribution = lf.call("amb_sky")
+	env.fog_light_color = lf.call("fog")
+	env.fog_density = lf.call("fog_density")
+	env.glow_intensity = lf.call("glow")
+	env.glow_hdr_threshold = lf.call("glow_threshold")
+	env.glow_bloom = lf.call("glow_bloom")
+	env.tonemap_exposure = lf.call("exposure")
+	for key in b.sky:
+		_sky_mat.set_shader_parameter(key, lerp(a.sky[key], b.sky[key], k))
+	var keep := _mood
+	_mood = {"elev": lf.call("elev")}
+	aim_sun(_sun_dir)
+	_mood = keep
 
 
 ## Adventure mode: carry the ice cream in your left hand while walking (holder = the camera), or put it back
@@ -543,7 +833,7 @@ func _process(dt: float) -> void:
 		n.rotation.y = -a - PI   # facing along the circle
 	for pg in _pigeons:
 		var pn: Node3D = pg.node
-		if not is_instance_valid(pn):
+		if not is_instance_valid(pn) or pg.get("air", false):   # flying (Street)
 			continue
 		var peck := pow(maxf(0.0, sin(_t * pg.rate + pg.phase)), 12.0)
 		pn.rotation = Vector3(0, pg.yaw + sin(_t * 0.3 + pg.phase) * 0.6, -peck * 0.7)

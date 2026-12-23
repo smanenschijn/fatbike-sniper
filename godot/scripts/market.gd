@@ -31,6 +31,8 @@ const ANGRY_LINES := ["DAT BETAAL JE!", "IK BEL DE WIJKAGENT!", "PLOEGENDE BOERE
 const BONUS_LABEL := {"fruit": "FRUITSALADE!", "groente": "GROENTESOEP!", "kaas": "KAASSCHAAF!", "bloemen": "BOEKETJE!",
 	"wafels": "STROOPWAFEL!"}
 
+signal burst_goods(kind: String, table: Vector3, push: Vector3)
+
 var world: World
 var riders: Riders
 var effects: Effects
@@ -176,6 +178,7 @@ func burst(st: Dictionary, push: Vector3, n := 12) -> void:
 	st.cd = STALL_COOLDOWN
 	_duck(st)
 	var table: Vector3 = st.table
+	burst_goods.emit(st.kind, table, push)
 	effects.puff(table, Color("e8dcc4"), 3, 0.6)
 	Sfx.play("knock_off", 0.0, 0.9)
 	var kinds: Array = _meshes[st.kind]
@@ -208,13 +211,10 @@ func _stall_near(p: Vector3, dist: float) -> Dictionary:
 
 ## A bullet or stone hit `collider`: if that is a stall, the goods fly away from the shot.
 func shot(collider: Object, point: Vector3, dir: Vector3) -> bool:
-	var n = collider
-	while n and n is Node and not String((n as Node).name).begins_with("Stall_"):
-		n = (n as Node).get_parent()
-	if n == null or not n is Node:
+	if not collider is Node:
 		return false
-	for st in stalls:
-		if st.node == n:
+	for st in stalls:   # (the collision body is called Stall_..._col itself, so don't go by the name)
+		if (st.node as Node).is_ancestor_of(collider as Node):
 			burst(st, Vector3(dir.x, 0, dir.z).normalized() * 3.0, 9)
 			return true
 	return false

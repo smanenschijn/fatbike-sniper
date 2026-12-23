@@ -82,7 +82,44 @@ def _unwrap_together(objs, margin):
     bpy.ops.object.mode_set(mode='OBJECT')
 
 
-def _bake(objs, img, distance, samples):
+def _joined_copy(objs):
+    """One mesh with everything in it. Cycles sets the whole scene up again for every object it bakes: hundreds of
+    objects took over half an hour, a single one takes a minute."""
+    bpy.ops.object.select_all(action='DESELECT')
+    dg = bpy.context.evaluated_depsgraph_get()
+    copies = []
+    for o in objs:
+        c = bpy.data.objects.new('__bake', bpy.data.meshes.new_from_object(o.evaluated_get(dg)))
+        c.matrix_world = o.matrix_world.copy()
+        bpy.context.scene.collection.objects.link(c)
+        copies.append(c)
+    for c in copies:
+        c.select_set(True)
+    bpy.context.view_layer.objects.active = copies[0]
+    bpy.ops.object.join()
+    j = bpy.context.view_layer.objects.active
+    j.data.uv_layers.active = j.data.uv_layers['Lightmap']
+    return j
+
+
+def _bake(objs, img, distance, samples, join=False):
+    hidden = []
+    if join:
+        orig = objs
+        objs = [_joined_copy(orig)]
+        for o in orig:
+            hidden.append((o, o.hide_render))
+            o.hide_render = True
+    _bake_objs(objs, img, distance, samples)
+    if join:
+        me = objs[0].data
+        bpy.data.objects.remove(objs[0])
+        bpy.data.meshes.remove(me)
+        for o, h in hidden:
+            o.hide_render = h
+
+
+def _bake_objs(objs, img, distance, samples):
     scene = bpy.context.scene
     scene.render.engine = 'CYCLES'
     scene.cycles.samples = samples
@@ -134,12 +171,13 @@ def _save(img, path):
 
 
 def bake(root, name, tex_dir, ground_box, templates=(), size=4096, ground_size=2048, samples=96, distance=3.0,
-         ground_prefix=(), bld_chunks=1):
+         ground_prefix=(), bld_chunks=1, join=False):
     """ground_prefix: extra name prefixes of flat ground meshes (grass, paths) for the top-down atlas.
     bld_chunks: split the buildings into this many atlases (south to north, equal surface area each), so a big
     level keeps enough pixels per metre: at ~50 000 m2 per 4096 atlas the sills and awnings stay sharp."""
     statics = _static_meshes(root, templates)
-    ground = [o for o in statics if o.name.startswith(GROUND_PREFIX + tuple(ground_prefix))]
+    # flat things only: 't Pleintje's houses are called Square_00.. and turned pitch black on the top-down atlas
+    ground = [o for o in statics if o.name.startswith(GROUND_PREFIX + tuple(ground_prefix)) and o.dimensions.z < 1.6]
     blds = [o for o in statics if o not in ground]
     for o in statics:
         _add_lightmap_layer(o)
@@ -169,7 +207,7 @@ def bake(root, name, tex_dir, ground_box, templates=(), size=4096, ground_size=2
     for objs, atlas, px in [(ground, f'{name}_ao_ground', gpx)] + jobs:
         img = bpy.data.images.new(atlas, px[0], px[1], alpha=False, float_buffer=False)
         img.colorspace_settings.name = 'Non-Color'
-        _bake(objs, img, distance, samples)
+        _bake(objs, img, distance, samples, join)
         _save(img, os.path.join(tex_dir, atlas + '.png'))
     for o in statics:   # export: the colour UV stays first, the lightmap UV is TEXCOORD_1 (UV2 in Godot)
         o.data.uv_layers.active = o.data.uv_layers[0]

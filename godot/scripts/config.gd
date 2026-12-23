@@ -27,7 +27,9 @@ const LEVELS := {
 const BULLET_TIME := {"duration": 4.5, "scale": 0.2, "fill_kill": 0.2, "fill_head": 0.12, "fill_knife": 0.2, "bonus": 1.5}
 
 const SCORE := {"kill": 100, "headshot": 50, "multi": 100, "knife": 150, "boss": 500, "wheelie_mul": 2,
-	"rocket": 200, "boss_hit": 10, "boss_part": 500, "boss_head": 2000, "boss_win": 5000, "boss_heart": 1000, "coaster": 300}
+	"rocket": 200, "boss_hit": 10, "boss_part": 500, "boss_head": 2000, "boss_win": 5000, "boss_heart": 1000, "coaster": 300,
+	"wak": 100, "kegel": 100, "snowman": 50,
+	"bell": 100, "keg": 50, "balloon": 25, "bunch": 250}
 
 ## The playable squares. All share one frame: the player sits at B(0, -11.55) looking north (+Y in Blender).
 ## center/ring: the loop riders circle; entries: where they come from (spawn -> optional via points -> mouth of the square);
@@ -36,7 +38,9 @@ static var MAPS := {
 	"pleintje": {
 		"label": "'T PLEINTJE", "sub": "Het oude dorpsplein met de kerk en de fontein",
 		"model": "res://assets/models/square.glb", "legend": "Legende van 't Pleintje",
-		"center": B(0, 3), "ring": 9.5, "sun": Vector3(-0.8, 0.5, -0.33),
+		"center": B(0, 3), "ring": 9.5, "sun": Vector3(-0.72, 0.5, 0.62), "mood": "shower",
+		"street": {"terrace": true, "leaves": true, "bell": true, "wet": {"ground": ["Klinkers"], "film": 0.3, "puddles": 0.42},
+			"stand": [[B(4.6, 14.3), -90, "Stand"], [B(5.5, 14.5), -110, "Cheer"], [B(9.6, 14.4), -90, "Stand"], [B(10.5, 14.2), -70, "Cheer"], [B(-5.4, 14.4), -90, "Cheer"], [B(-6.3, 14.2), -70, "Stand"], [B(-19.3, 1.5), 0, "Cheer"], [B(-19.2, 2.5), -20, "Stand"], [B(19.3, 11), 180, "Cheer"], [B(19.2, 12), 190, "Stand"]]},
 		"entries": [
 			{"name": "west", "spawn": B(-56, -4.5), "mouth": B(-21, -4.5), "weight": 3.0},
 			{"name": "east", "spawn": B(56, -4.5), "mouth": B(21, -4.5), "weight": 3.0},
@@ -50,7 +54,8 @@ static var MAPS := {
 	"donut": {
 		"label": "HENRI DONUTPLEIN", "sub": "Nijverdal: de galerij, het gemeentehuis en een ijsje bij Henri",
 		"model": "res://assets/models/dunant.glb", "legend": "Legende van het Donutplein",
-		"center": B(-1.5, 3.5), "ring": 9.5, "tight_routes": true, "sun": Vector3(-0.9, 0.55, 0.35),
+		"center": B(-1.5, 3.5), "ring": 9.5, "tight_routes": true, "sun": Vector3(-0.75, 0.55, 0.55),
+		"street": {"terrace": true, "stand": [[B(-17.5, -4), 0, "Stand"], [B(-17.6, -3), 10, "Cheer"], [B(-17.4, 5), -10, "Stand"], [B(-17.5, 6), 0, "Cheer"]]},
 		"entries": [
 			# the red road between the tower and the shop row
 			{"name": "west", "spawn": B(-18.5, 58), "mouth": B(-18.5, 17), "weight": 2.5},
@@ -68,7 +73,9 @@ static var MAPS := {
 	"wollahbi": {
 		"label": "WOLLAHBI", "sub": "De poort van het pretpark, met de fontein en De Gillende Gozer",
 		"model": "res://assets/models/wollahbi.glb", "legend": "Legende van Wollahbi",
-		"center": B(0, 2), "ring": 9.5, "tight_routes": true, "sun": Vector3(-0.6, 0.55, 0.55),
+		"center": B(0, 2), "ring": 9.5, "tight_routes": true, "sun": Vector3(-0.6, 0.55, 0.55), "mood": "park",
+		"street": {"terrace": true, "balloons": [B(-14.5, -4.5), B(14.5, -3.5), B(-15.5, 10.5), B(15.5, 10.5), B(-10.5, 14.8)],
+			"stand": [[B(-17.2, 8.6), -30, "Stand"], [B(-18, 9.4), -20, "Stand"], [B(-17.4, 11.8), -30, "Cheer"], [B(17.2, 8.4), 210, "Stand"], [B(18, 9.2), 200, "Cheer"], [B(17.3, 12), 200, "Stand"], [B(-17.6, -2.5), 0, "Cheer"], [B(-18, -1.4), 0, "Stand"], [B(17.6, -1.6), 180, "Stand"], [B(18, -0.6), 180, "Cheer"], [B(17.4, -5.5), 170, "Stand"], [B(-17.4, -6.5), 10, "Stand"]]},
 		"entries": [
 			# from the park promenade: through the gate, or over the turnstiles either side (no ticket, of course)
 			{"name": "poort", "spawn": B(-62, 36), "via": [B(-6, 34.5), B(0, 30)], "mouth": B(0, 15.5), "weight": 2.5},
@@ -89,8 +96,61 @@ static var MAPS := {
 		"boss_spot": Vector3(0.0, 0, -12.0), "boss_x": Vector2(0.0, 7.0), "boss_z": Vector2(-14.5, -10.0),
 		"boss_entries": {"LegL": "oost", "LegR": "west", "Torso": "poort", "ArmL": "tourniquet_o", "ArmR": "tourniquet_w"},
 	},
+	"oudemarkt": {
+		"label": "OUDE MARKT", "sub": "Enschede bij schemering: de Grote Kerk, de kroegen en het fatbikeverbod",
+		"model": "res://assets/models/oudemarkt.glb", "legend": "Legende van de Oude Markt",
+		"street": {"wet": {"ground": ["KlinkersOudeMarkt"], "film": 0.72, "puddles": 0.36, "tint": Color(1.0, 0.94, 0.86)},
+			"kegs": [B(-4.5, -6.8), B(5.5, -7), B(0.5, 3), B(3.8, 5.5), B(2.6, 0.6)]},
+		# the real layout (blender/build_oudemarkt.py, OpenStreetMap): you sit on a terrace on the north side and
+		# look south-south-east: the Grote Kerk front-left, the Brandmonument ahead, the cafe row on the right
+		# riders circle just in front of you, round the "fatbikes verboden" sign before the Brandmonument
+		"center": B(2.0, 4.0), "ring": 9.0, "tight_routes": true, "sun": Vector3(0.85, 0.0, 0.55), "mood": "dusk",
+		"shouts": OUDE_MARKT_SHOUTS, "waiter": "OBER",
+		# every way in starts just out of sight (or far down the street ahead), so riders are on the square in seconds
+		"entries": [
+			# down the Oude Markt, straight at you
+			{"name": "zuid", "spawn": B(7.5, 64), "via": [B(8.4, 46)], "mouth": B(7.5, 22), "weight": 3.0},
+			# the Marktstraat, on your right, round the corner by the optician
+			{"name": "marktstraat", "spawn": B(45, -13), "via": [B(32, -6.7)], "mouth": B(17, 1.5), "weight": 2.5},
+			# round the back of the church, out past the tower
+			{"name": "kerkpad", "spawn": B(-30, 54), "via": [B(-14, 49.5)], "mouth": B(-1, 26), "weight": 1.5},
+			# from the bars on your left, along the church
+			{"name": "menisten", "spawn": B(-50, 26), "via": [B(-30, 12)], "mouth": B(-13, 4), "weight": 2.0},
+			# from behind you, past your terrace (close!)
+			{"name": "achter", "spawn": B(-0.8, -36), "via": [B(5.5, -22), B(7.2, -10)], "mouth": B(7.0, -3), "weight": 2.0},
+		],
+		# the end boss of this square is La Stoeris (stoeris.gd), not FATBIKETRON
+		"boss": "stoeris",
+		"boss_spot": Vector3(3.0, 0, -22.0), "boss_x": Vector2(0.0, 10.0), "boss_z": Vector2(-30.0, -14.0),
+		"boss_entries": {"LegL": "marktstraat", "LegR": "menisten", "Torso": "zuid", "ArmL": "kerkpad", "ArmR": "achter"},
+	},
+	# a frozen Amsterdam canal at blue hour (blender/build_winter.py): you sit on the quay, a metre above the ice
+	"winter": {
+		"label": "DE ELFBIKETOCHT", "sub": "De gracht is dicht: schiet wakken, ga kegelen en pas op voor de slee",
+		"model": "res://assets/models/winter.glb", "legend": "Legende van de Elfbiketocht",
+		"center": B(0, 3), "ring": 9.0, "tight_routes": true, "sun": Vector3(-0.55, 0.0, -0.8), "mood": "winter",
+		"shouts": WINTER_SHOUTS, "waiter": "KOEK-EN-ZOPIE",
+		"entries": [
+			# out from under the drawbridge
+			{"name": "brug", "spawn": B(-1.5, 80), "via": [B(0.5, 48), B(0, 31)], "mouth": B(0, 17), "weight": 3.0},
+			# the side canals, over a snow bump: airborne
+			{"name": "west", "spawn": B(-70, 3), "via": [B(-30, 2.6)], "mouth": B(-10, 2.4), "weight": 2.5, "hop": [B(-19.5, 2.4), B(-11.5, 2.4), 1.7]},
+			{"name": "oost", "spawn": B(70, 3), "via": [B(30, 2.8)], "mouth": B(10, 2.8), "weight": 2.5, "hop": [B(19.7, 2.8), B(11.7, 2.8), 1.7]},
+			# close along the quay, right in front of your table
+			{"name": "kade_w", "spawn": B(-70, -0.5), "via": [B(-30, -0.8), B(-18, -4.5)], "mouth": B(-9, -5.4), "weight": 1.5},
+			{"name": "kade_o", "spawn": B(70, -0.5), "via": [B(30, -0.8), B(18, -4.5)], "mouth": B(9, -5.4), "weight": 1.5},
+		],
+		"boss": "fattekerst",   # fattekerst.gd
+		"boss_spot": Vector3(0.0, 0, -12.0), "boss_x": Vector2(0.0, 7.0), "boss_z": Vector2(-14.5, -10.0),
+		"boss_entries": {"LegL": "oost", "LegR": "west", "Torso": "brug", "ArmL": "kade_o", "ArmR": "kade_w"},
+	},
 }
-const MAP_ORDER := ["pleintje", "donut", "wollahbi"]
+const MAP_ORDER := ["pleintje", "donut", "wollahbi", "oudemarkt", "winter"]
+const WINTER_SHOUTS := ["It giet oan!", "Elf steden? Elf kilometer!", "Klunen? Ik heb een motor!", "Mijn accu bevriest!",
+	"Glad joh!", "Remmen doet hij niet!", "Schaatsen is voor opa's!", "Warme chocomel!", "Ik drift, dus ik besta!", "Het ijs is dik zat!"]
+const OUDE_MARKT_SHOUTS := ["Verboden? Ik zie geen bord!", "Dat bord geldt niet voor mij!", "Ik rij hier al jaren!",
+	"Handhaving? Nooit van gehoord!", "Lopen? Ik ben toch niet gek!", "Even naar de kroeg!", "Proost!",
+	"Ik heb maar drie biertjes op!", "Het is maar een fatbike!", "Wie heeft dat bord neergezet?!"]
 
 ## The adventure mode: survive on 't Pleintje, walk the streets to the Henri Donutplein, survive there and meet
 ## FATBIKETRON, all in one world. Three models side by side, each in its own frame (Blender x, y): 't Pleintje
@@ -102,7 +162,8 @@ const ADVENTURE := {
 	"square_time": 60.0,
 	"rockets": 8,
 	"speed": 3.3,
-	"frames": {"pleintje": [0.0, 0.0], "route": [0.0, 70.0], "donut": [-76.0, 222.5], "wollahbi": [-6.0, 282.5]},
+	"frames": {"pleintje": [0.0, 0.0], "route": [0.0, 70.0], "donut": [-76.0, 222.5], "wollahbi": [-6.0, 282.5],
+		"oudemarkt": [-22.2, 490.5]},
 	"walk": [
 		# stand up from the café table, past the fountain into the north street ...
 		["pleintje", [[0, -11.55], [0.9, -9.6], [5.6, -3.0], [6.2, 7.0], [2.6, 14.0], [0, 19.5], [0, 40]]],
@@ -255,6 +316,60 @@ const ADVENTURE := {
 				[1.0, "normal", [[0, -2], [0, 10], [-1.2, 16], [-1.2, 26], [-8, 32], [-62, 33]], true]]},
 			{"frame": "wollahbi", "at": [-12, 30.5], "riders": [[0.0, "normal", [[10, -2], [10, 12], [10, 16], [10, 31], [14, 35.5], [62, 36]], true],
 				[0.8, "boss", [[0, -4], [-1, 10], [1.0, 16], [1.0, 26], [6, 32], [62, 33]], true]]},
+		],
+	},
+	# The last walk: out through Wollahbi's gate, west along the promenade and north through the park (the sun goes
+	# down on the way), out of the park onto the Noorderhagen, the ring boulevard round the old town (the ambush: an
+	# open junction with riders along the boulevard both ways, down the Bolwerkstraat and across the park lawn), then
+	# up the Bolwerkstraat onto the Oude Markt, to a terrace in front of the bars.
+	# Boulevard lanes (blender/build_oudemarkt.py NOORDERHAGEN offset -2.4 north lane / -5.6 south lane).
+	"leg3": {
+		"speed": 4.4,
+		"walk": [
+			["wollahbi", [[0, -11.55], [1, -10], [4, -8], [7.2, -3], [7.6, 4], [4.5, 11], [0, 16], [0, 24], [0, 29], [-3, 31.5],
+				[-10, 32], [-28, 32.5], [-33, 35], [-34, 42], [-34, 60], [-34, 80], [-34, 92]]],
+			["oudemarkt", [[-18.2, -113.5], [-18.0, -106], [-17.6, -98], [-11.7, -73.5], [-5.6, -48.9], [-3.0, -40.0],
+				[-1.0, -30.0], [-0.6, -20.0], [-0.3, -15.0], [0, -11.55]]],
+		],
+		"end_look": ["oudemarkt", [3, 10]],
+		"leave": ["wollahbi", [0, 24]],
+		"arrive": ["oudemarkt", [-11.7, -73.5]],
+		"hide": ["oudemarkt", [-13.5, -82]],
+		"show": ["wollahbi", [-34, 50]],
+		"stops": [
+			{"frame": "oudemarkt", "at": [-18.2, -113.5], "look": [-17.0, -92], "min": 14.0, "max": 32.0, "title": "HINDERLAAG OP DE NOORDERHAGEN!", "riders": [
+				# along the boulevard, both ways
+				[0.5, "normal", [[67.2, -96.6], [57.8, -101.7], [44.5, -105.6], [32.8, -107.3], [22.8, -106.8], [-5.4, -103.3], [-18.4, -100.5], [-30.7, -96.9], [-45.0, -92.3], [-63.7, -84.9], [-75.6, -81.8]], true],
+				[1.2, "normal", [[-76.4, -84.9], [-64.7, -87.9], [-46.1, -95.3], [-31.7, -99.9], [-19.2, -103.6], [-5.8, -106.4], [22.5, -110.0], [33.0, -110.5], [45.2, -108.8], [59.0, -104.7], [68.7, -99.4]], false],
+				# head-on down the Bolwerkstraat, then left or right along the boulevard
+				[2.0, "duo", [[-1.6, -26], [-2.5, -40], [-4.8, -49], [-10.8, -73.5], [-16.0, -96], [-12, -103.8], [-5.8, -106.4], [22.5, -110.0], [45.2, -108.8], [68.7, -99.4]], true],
+				[3.0, "wheelie", [[67.2, -96.6], [44.5, -105.6], [22.8, -106.8], [-5.4, -103.3], [-18.4, -100.5], [-45.0, -92.3], [-75.6, -81.8]], false],
+				# across the park lawn (no path for them), hopping the kerb onto the boulevard
+				[4.0, "normal", [[-45.8, -150], [-36, -134], [-27, -121], [-23, -114], [-19.2, -106.6, 0.6], [-5.8, -106.4], [22.5, -110.0], [45.2, -108.8], [68.7, -99.4]], true],
+				[4.8, "normal", [[14, -152], [8, -136], [0, -122], [-4, -114], [-5.4, -105.5, 0.6], [-18.4, -100.5], [-45.0, -92.3], [-75.6, -81.8]], true],
+				[6.0, "boss", [[67.2, -96.6], [44.5, -105.6], [22.8, -106.8], [-5.4, -103.3], [-18.4, -100.5], [-45.0, -92.3], [-75.6, -81.8]], true],
+				[7.0, "duo", [[-76.4, -84.9], [-46.1, -95.3], [-19.2, -103.6], [-5.8, -106.4], [22.5, -110.0], [45.2, -108.8], [68.7, -99.4]], false],
+				[8.0, "normal", [[-1.0, -26], [-1.8, -40], [-4.2, -49], [-10.2, -73.5], [-15.4, -96], [-22, -100.4], [-45.0, -92.3], [-75.6, -81.8]], true],
+				[9.0, "wheelie", [[-45.8, -150], [-36, -134], [-27, -121], [-23, -114], [-19.2, -106.6, 0.8], [-5.8, -106.4], [22.5, -110.0], [68.7, -99.4]], false],
+				# the pincer, then a speaker boss down the Bolwerkstraat
+				[10.5, "normal", [[-76.4, -84.9], [-46.1, -95.3], [-19.2, -103.6], [-5.8, -106.4], [22.5, -110.0], [68.7, -99.4]], true],
+				[10.5, "normal", [[67.2, -96.6], [22.8, -106.8], [-5.4, -103.3], [-18.4, -100.5], [-45.0, -92.3], [-75.6, -81.8]], true],
+				[12.0, "boss", [[-1.6, -26], [-2.5, -40], [-4.8, -49], [-10.8, -73.5], [-16.0, -96], [-12, -103.8], [-5.8, -106.4], [22.5, -110.0], [68.7, -99.4]], true],
+				[13.5, "duo", [[14, -152], [8, -136], [0, -122], [-4, -114], [-5.4, -105.5, 0.6], [-18.4, -100.5], [-45.0, -92.3], [-75.6, -81.8]], true],
+				[14.5, "normal", [[67.2, -96.6], [44.5, -105.6], [22.8, -106.8], [-5.4, -103.3], [-18.4, -100.5], [-45.0, -92.3], [-75.6, -81.8]], false],
+			]},
+		],
+		"events": [
+			# the promenade: Wollahbi's fatbikers aren't done yet
+			{"frame": "wollahbi", "at": [-4, 31.5], "riders": [[0.0, "normal", [[-62, 33], [-20, 32.8], [-6, 33], [8, 33], [62, 33]], true],
+				[1.2, "wheelie", [[62, 32], [8, 32], [-6, 31.8], [-20, 31.6], [-62, 31.6]], false]]},
+			# the park: across the lawn in front of you
+			{"frame": "oudemarkt", "at": [-17.8, -160], "riders": [[0.0, "normal", [[-44, -133], [-25, -132], [-10, -131], [20, -130], [42, -129]], true],
+				[1.0, "normal", [[42, -125], [20, -124.5], [-10, -125], [-25, -126], [-44, -127]], false]]},
+			# the Bolwerkstraat: head-on, passing you on the left and on the right
+			{"frame": "oudemarkt", "at": [-17.0, -95], "riders": [[0.0, "normal", [[-1.6, -26], [-2.4, -40], [-4.6, -49], [-10.4, -73.5], [-15.6, -93], [-19.2, -103.6], [-46.1, -95.3], [-76.4, -84.9]], true],
+				[1.3, "duo", [[0.4, -26], [-0.6, -40], [-3.0, -49], [-9.0, -73.5], [-14.6, -94], [-12, -103.8], [22.5, -110.0], [68.7, -99.4]], true]]},
+			{"frame": "oudemarkt", "at": [-11.7, -73.5], "riders": [[0.0, "wheelie", [[-0.4, -24], [-1.2, -40], [-3.6, -49], [-9.6, -73.5], [-15.0, -94], [-22, -101], [-45.0, -92.3], [-75.6, -81.8]], false]]},
 		],
 	},
 }

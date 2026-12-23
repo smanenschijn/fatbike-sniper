@@ -141,6 +141,8 @@ func add_debris(node: Node3D, center: Vector3, vel: Vector3, ang: Vector3, opts 
 		"gravity": opts.get("gravity", 1.0)}
 	if opts.has("on_land"):
 		d.on_land = opts.on_land
+	if opts.has("bowl"):
+		d.bowl = opts.bowl
 	if opts.has("limbs"):   # a rider: flails in the air, lands flat on the ground like a starfish
 		d.body = node
 		d.lie_radius = opts.get("lie_radius", 0.22)
@@ -200,6 +202,11 @@ func _flail(d: Dictionary, dt: float) -> void:
 
 ## Water surfaces (the adventure's gracht): [Rect2 on x/z, surface height]. Debris that lands there splashes and sinks.
 var water: Array = []
+var ice := false   # the winter square: whatever falls keeps sliding, spinning flat on its side
+
+
+func debris_list() -> Array:
+	return _debris
 
 
 func water_level(p: Vector3):
@@ -213,7 +220,7 @@ func splash(pos: Vector3) -> void:
 	for i in 10:
 		_spawn("puff", Color(0.85, 0.95, 1.0, 0.9), randf_range(0.3, 0.6), pos + Vector3(randf_range(-0.4, 0.4), 0.1, randf_range(-0.4, 0.4)),
 			Vector3(randf_range(-1.5, 1.5), randf_range(3.5, 6.5), randf_range(-1.5, 1.5)), randf_range(0.6, 1.0), 1.6, 9.0, 0.6)
-	puff(pos + Vector3(0, 0.1, 0), Color(0.8, 0.9, 0.95, 0.8), 6, 0.8)
+	puff(pos + Vector3(0, 0.1, 0), Color(0.8, 0.9, 0.95, 0.8), 3 if ice else 6, 0.5 if ice else 0.8)
 	Sfx.play("knock_off", 0.0, 0.55)
 
 
@@ -253,9 +260,19 @@ func _update_debris(dt: float) -> void:
 				if d.has("on_land"):
 					d.on_land.call()
 			d.vel.y = absf(d.vel.y) * d.bounce
-			d.vel.x *= 0.72
-			d.vel.z *= 0.72
-			d.ang *= 0.7
+			if ice:
+				var keep := exp(-0.55 * dt)
+				d.vel.x *= keep
+				d.vel.z *= keep
+				d.ang = Vector3(d.ang.x * 0.7, clampf(d.ang.y, -7.0, 7.0) * exp(-0.8 * dt), d.ang.z * 0.7)
+				var sp := Vector2(d.vel.x, d.vel.z).length()
+				if d.has("bowl") and sp > 2.0 and randf() < dt * 22.0:
+					_spawn("puff", Color(0.86, 0.93, 1.0, 0.5), randf_range(0.2, 0.45), Vector3(g.position.x, 0.08, g.position.z),
+						Vector3(-d.vel.x * 0.15, randf_range(0.4, 1.2), -d.vel.z * 0.15), 0.6, 2.2)
+			else:
+				d.vel.x *= 0.72
+				d.vel.z *= 0.72
+				d.ang *= 0.7
 		if d.age > d.life - 0.8:
 			g.position.y -= dt * 0.8
 		if d.age > d.life:

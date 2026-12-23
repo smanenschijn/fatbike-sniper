@@ -44,7 +44,7 @@ def rewrite(path: str, tex_dir: str) -> int:
         return 0
 
     # rebuild the binary chunk without the image views, renumbering the views that stay
-    new_bin = b''
+    new_bin = bytearray()
     remap = {}
     kept = []
     for i, v in enumerate(views):
@@ -52,7 +52,7 @@ def rewrite(path: str, tex_dir: str) -> int:
             continue
         start = v.get('byteOffset', 0)
         chunk = binary[start:start + v['byteLength']]
-        new_bin = pad(new_bin, b'\0')
+        new_bin += b'\0' * (-len(new_bin) % 4)
         v['byteOffset'] = len(new_bin)
         new_bin += chunk
         remap[i] = len(kept)
@@ -68,7 +68,7 @@ def rewrite(path: str, tex_dir: str) -> int:
     for im in gltf.get('images', []):
         if 'bufferView' in im:
             im['bufferView'] = remap[im['bufferView']]
-    new_bin = pad(new_bin, b'\0')
+    new_bin = pad(bytes(new_bin), b'\0')
     gltf['buffers'][0]['byteLength'] = len(new_bin)
 
     js = pad(json.dumps(gltf, separators=(',', ':')).encode(), b' ')

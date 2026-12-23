@@ -3,7 +3,8 @@ extends Node
 
 const NAMES := ["katapult", "shotgun", "sniper", "bazooka", "explosion", "hit", "hit_head", "knock_off", "bell", "whoosh",
 	"clank", "hurt", "click", "reload", "empty", "cheer", "tick", "go", "end", "bullet_in", "bullet_out", "ready", "warn",
-	"roar", "stomp", "rumble", "transform", "clank_heavy", "rocket", "rev", "launch", "firework", "ijsmachine", "splat"]
+	"roar", "stomp", "rumble", "transform", "clank_heavy", "rocket", "rev", "launch", "firework", "ijsmachine", "splat",
+	"churchbell", "applause", "shutter", "ice_crack", "plons", "sleigh", "hoho"]
 
 var _streams := {}
 var _pool: Array[AudioStreamPlayer] = []
@@ -100,6 +101,9 @@ func rocket() -> void: play("rocket", -1.0)
 func launch() -> void: play("launch", -8.0, randf_range(0.85, 1.2))
 func firework(dist := 30.0) -> void: play("firework", clampf(2.0 - dist / 12.0, -10.0, 0.0), randf_range(0.8, 1.2))
 func rev() -> void: play("rev", -4.0, randf_range(0.85, 1.15))
+func churchbell() -> void: play("churchbell", -2.0, randf_range(0.98, 1.02))
+func applause() -> void: play("applause", -3.0, randf_range(0.9, 1.1))
+func shutter() -> void: play("shutter", -3.0)
 
 
 # ------------------------------------------------------------ music

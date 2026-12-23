@@ -13,7 +13,7 @@ var effects: Effects
 var hud: Hud
 var camera: Camera3D
 
-var state = "idle"  # idle | countdown | playing | boss_intro | boss | boss_won | fireworks | ended
+var state = "idle"  # idle | countdown | playing | boss_intro | boss | boss_won | fireworks | finale | ended
 var round_time := 60.0
 var level: Dictionary = Config.LEVELS.normal
 var level_key := "normal"
@@ -28,17 +28,23 @@ var next_refill := 60.0
 var bt := {"meter": 0.0, "active": false, "t": 0.0, "scale": 1.0}
 var projectiles: Array = []
 var tracers: Array = []
-var boss: Fatbiketron
+var boss   # the boss of the square you're on: Fatbiketron or LaStoeris (bosses)
+var bosses := {}
 var market: Market
+var bullet_cam: BulletCam
+var mirror: Mirror
+var street: Street   # wet paving, the public and the toys of each square
+var winter: Winter   # the frozen canal: holes, bowling, snowmen
 var _round_id := 0
 var _tip_t := 0.0
 var boss_on := true
 var _show := {}   # fireworks show: {t, next, launched}
-# adventure mode: square1 -> walk_out -> route -> walk_in -> square2 -> (leg 2: the same walk phases) -> square3
-# (then the boss or fireworks)
+# adventure mode: square1 -> walk_out -> route -> walk_in -> square2 (FATBIKETRON) -> (leg 2: the same walk phases)
+# -> square3 -> (leg 3) -> square4, the Oude Markt (La Stoeris, then the party)
 var adventure := false
 var phase := ""
-var leg := 1          # which walk: 1 = 't Pleintje -> Donutplein, 2 = Donutplein -> Wollahbi
+var leg := 1          # which walk: 1 = 't Pleintje -> Donutplein, 2 = Donutplein -> Wollahbi, 3 = Wollahbi -> Oude Markt
+var finale: Finale
 var _coaster_t := 0.0 # next fatbiker on the roller coaster
 var rail: Rail
 var view_yaw := 0.0   # the walking direction; the player's own look (inp.yaw) is relative to it
@@ -61,13 +67,37 @@ func setup(w: World, r: Riders, wp: Weapons, fx: Effects, h: Hud, cam: Camera3D)
 	riders.player_hit.connect(on_player_hit)
 	for n in [_stone(), _ice_scoop(Weapons.ICE_FLAVOURS[0]), _tracer_line(Vector3.ZERO, Vector3.FORWARD), riders._safety_flag()]:
 		effects.warm(n)   # materials of their own: compile them before the first shot
+	finale = Finale.new()
+	world.add_child(finale)
 	market = Market.new()
 	world.add_child(market)
 	market.setup(world, riders, effects)
-	boss = Fatbiketron.new()
-	world.add_child(boss)
-	boss.setup(self, riders, effects, world.eye)
-	boss.player_hit.connect(on_player_hit)
+	bullet_cam = BulletCam.new()
+	world.add_child(bullet_cam)
+	bullet_cam.setup(world, effects)
+	mirror = Mirror.new()
+	world.add_child(mirror)
+	mirror.setup(world, camera)
+	winter = Winter.new()
+	world.add_child(winter)
+	winter.setup(world, riders, effects, camera, mirror)
+	street = Street.new()
+	world.add_child(street)
+	street.setup(world, riders, effects, camera, market, mirror)
+	bosses = {"fatbiketron": Fatbiketron.new(), "stoeris": LaStoeris.new(), "fattekerst": FatteKerst.new()}
+	for b in bosses.values():
+		world.add_child(b)
+		b.setup(self, riders, effects, world.eye)
+		b.player_hit.connect(on_player_hit)
+	boss = bosses.fatbiketron
+	var rocket: Node3D = bosses.stoeris._rocket_tpl.duplicate()
+	rocket.visible = true
+	effects.warm(rocket)   # web: compile La Stoeris' rocket before the first salvo
+
+
+## The boss of the square in Config.MAP ("boss": "stoeris" on the Oude Markt, FATBIKETRON everywhere else).
+func _pick_boss() -> void:
+	boss = bosses.get(Config.MAP.get("boss", "fatbiketron"), bosses.fatbiketron)
 
 
 func reset(p_round_time: float, p_level: String, p_boss := true, p_adventure := false) -> void:
@@ -81,7 +111,11 @@ func reset(p_round_time: float, p_level: String, p_boss := true, p_adventure := 
 	riders.clear()
 	effects.clear()
 	market.clear()
+	finale.clear()
 	effects.water = []
+	bullet_cam.cancel()
+	winter.clear()
+	street.clear()
 	if adventure:
 		p_round_time = Config.ADVENTURE.square_time
 		Config.use_map("pleintje")
@@ -90,8 +124,8 @@ func reset(p_round_time: float, p_level: String, p_boss := true, p_adventure := 
 		var a := Config.AP(w[0], [w[1][0], w[1][1]])
 		var b := Config.AP(w[0], [w[1][2], w[1][3]])
 		effects.water = [[Rect2(Vector2(minf(a.x, b.x), minf(a.z, b.z)), Vector2(absf(b.x - a.x), absf(b.z - a.z))), w[2]]]
-		world.show_model("donut", false)
-		world.show_model("wollahbi", false)
+		for id in ["donut", "wollahbi", "oudemarkt"]:
+			world.show_model(id, false)
 	elif world.is_adventure():
 		world.load_map()
 	world.hold_ijsje(null)
@@ -104,11 +138,14 @@ func reset(p_round_time: float, p_level: String, p_boss := true, p_adventure := 
 	riders.peaceful = level.get("chill", false)
 	weapons.infinite = level.get("chill", false)
 	riders.settings = {"accuracy": level.accuracy, "windup": level.windup}
-	boss.settings = {"accuracy": level.accuracy, "windup": level.windup, "hp": level.boss_hp, "speed": level.speed,
-		"peaceful": level.get("chill", false)}
-	boss.reset()
+	for b in bosses.values():
+		b.settings = {"accuracy": level.accuracy, "windup": level.windup, "hp": level.boss_hp, "speed": level.speed,
+			"peaceful": level.get("chill", false)}
+		b.reset()
+	_pick_boss()
 	world.fold_parasol(false)
 	world.set_dusk(false, 0.01)
+	world.show_party(false)
 	_show = {}
 	_round_id += 1
 	hud.show_boss(false)
@@ -209,6 +246,11 @@ func fire_hitscan(w: Dictionary, origin: Vector3, dirs: Array, muzzle) -> void:
 			_produce_shot(mh.item)
 			any_hit = true
 			continue
+		var sh := street.raycast(origin, dir, limit)
+		if not sh.is_empty() and (rh.is_empty() or sh.t < rh[0].t):
+			_street_hit(street.hit(sh.item, dir))
+			any_hit = true
+			continue
 		var ph = boss.raycast_projectiles(origin, dir, limit)
 		var bh = boss.raycast(origin, dir, limit)
 		if not ph.is_empty() and (bh.is_empty() or ph[0].t < bh.t):
@@ -249,6 +291,10 @@ func fire_hitscan(w: Dictionary, origin: Vector3, dirs: Array, muzzle) -> void:
 		if hits.is_empty() and not wh.is_empty():
 			effects.puff(wh.position, Color("d8cbb5"), 1 if w.pellets > 1 else 4, 0.25 if w.pellets > 1 else 0.5)
 			market.shot(wh.collider, wh.position, dir)
+			if _street_hit(street.shot(wh.position)):
+				any_hit = true
+			if _snowman(winter.shot(wh.collider, dir)):
+				any_hit = true
 	if muzzle != null:
 		effects.muzzle_flash(muzzle, 0.7 if w.key == "shotgun" else 0.55)
 		if w.key == "sniper" and first_end != null:
@@ -258,6 +304,36 @@ func fire_hitscan(w: Dictionary, origin: Vector3, dirs: Array, muzzle) -> void:
 		var dmg: float = minf(be.dmg, 4.0) * (1.5 if part == "Head" and w.key == "sniper" else 1.0)
 		if _boss_hit(part, dmg, be.point):
 			any_hit = true
+	if _wants_bullet_cam(w, per_rider, origin):
+		var last: Dictionary = per_rider.values()[-1]
+		for e in per_rider.values():   # follow it to the head it hits, else to the last one it goes through
+			if e.head:
+				last = e
+		var start: Vector3 = (muzzle if muzzle != null else origin) + (last.dir as Vector3) * 0.4
+		bullet_cam.start(start, last.point, _apply_hits.bind(w, per_rider, any_hit))
+		return
+	_apply_hits(w, per_rider, any_hit)
+
+
+## Worth a show: a far headshot, or several riders with one bullet.
+func _wants_bullet_cam(w: Dictionary, per_rider: Dictionary, origin: Vector3) -> bool:
+	if w.key != "sniper" or per_rider.is_empty() or state != "playing" or bt.active or rail != null:
+		return false
+	var es: Array = per_rider.values()
+	var far: float = es.map(func(e): return origin.distance_to(e.point)).max()
+	return bullet_cam.ready_for(far) and (es.size() >= 2 or es[0].head) and es.all(func(e): return e.rider.hp <= e.dmg)
+
+
+## The world stands still while the bullet flies (Engine.time_scale), then plays the hit in slow motion.
+func step_bullet_cam(dt: float, real: float, inp) -> void:
+	bullet_cam.step(real)
+	if bullet_cam.active and (inp.fire_pressed or not inp.keys_pressed.is_empty()):
+		bullet_cam.finish()
+	riders.step(dt, NO_SPAWN, elapsed())
+	_update_projectiles(dt)
+
+
+func _apply_hits(w: Dictionary, per_rider: Dictionary, any_hit: bool) -> void:
 	var kills = []
 	for id in per_rider:
 		var e: Dictionary = per_rider[id]
@@ -387,6 +463,10 @@ func _update_projectiles(dt: float) -> void:
 		if not mh.is_empty():
 			_produce_shot(mh.item)
 			p.hit_any = true
+		var sh := street.raycast(prev, dir, minf(length + 0.2, wh.distance if not wh.is_empty() else INF))
+		if not sh.is_empty():
+			_street_hit(street.hit(sh.item, dir))
+			p.hit_any = true
 		var ph = boss.raycast_projectiles(prev, dir, length + 0.4)
 		var bh = boss.raycast(prev, dir, wh.distance if not wh.is_empty() else length + d.radius)
 		var done = false
@@ -426,6 +506,10 @@ func _update_projectiles(dt: float) -> void:
 			var at: Vector3 = wh.position if not wh.is_empty() else next
 			if not wh.is_empty() and not d.has("explode"):
 				market.shot(wh.collider, at, dir)
+				if _street_hit(street.shot(at)):
+					p.hit_any = true
+				if _snowman(winter.shot(wh.collider, dir)):
+					p.hit_any = true
 			if d.has("explode"):
 				_explode(at, p)
 			elif d.has("ice"):
@@ -453,6 +537,11 @@ func _explode(point: Vector3, p: Dictionary) -> void:
 	Sfx.explosion(point.distance_to(camera.global_position))
 	var R: float = p.w.projectile.explode
 	market.bump(point, R, 9.0)
+	winter.crack(point)
+	for sh in street.blast(point, R):
+		_street_hit(sh)
+	for sm in winter.snowmen_near(point, R):
+		_snowman(winter.burst(sm, ((sm.n as Node3D).global_position - point).normalized()))
 	var kills = []
 	for r in riders.in_radius(point, R):
 		var dir: Vector3 = (r.root as Node3D).position - point
@@ -484,6 +573,57 @@ func _after_shot(hit: bool) -> void:
 		riders.retaliate()
 
 
+## Something of the square itself was hit (Street): {at, pts, label, big?, meter?}, or {} for nothing.
+func _street_hit(h: Dictionary) -> bool:
+	if h.is_empty():
+		return false
+	var n := pts(h.pts)
+	_add_score(n, h.at, "%s +%d" % [h.label, n], "bonus")
+	if h.has("big"):
+		effects.popup_screen(h.big, "big", 0.5, 0.3, 1.5)
+	if h.has("meter"):
+		fill_meter(1.0)
+	hud.hit(false)
+	return true
+
+
+## A snowman went to pieces ({} = it was something else).
+func _snowman(b: Dictionary) -> bool:
+	if b.is_empty():
+		return false
+	var n := pts(Config.SCORE.snowman)
+	stats.snowmen = stats.get("snowmen", 0) + 1
+	_add_score(n, b.at, "%s +%d" % [b.line, n], "bonus")
+	return true
+
+
+## The rules of the ice: who rode into a hole, who was bowled over.
+func _score_rules(entries: Array) -> void:
+	for e in entries:
+		if e.kind == "snowman":
+			_snowman(e)
+			continue
+		var r: Dictionary = e.rider
+		var n := 2 if r.type == "duo" else 1
+		stats.kills += n
+		if r.type == "boss":
+			stats.bosses += 1
+		var base: float = Config.SCORE.boss if r.type == "boss" else Config.SCORE.kill * n
+		fill_meter(Config.BULLET_TIME.fill_kill * n)
+		if e.kind == "wak":
+			stats.wakken = stats.get("wakken", 0) + 1
+			var p := pts(base + Config.SCORE.wak)
+			_add_score(p, e.point, "PLONS! +%d" % p, "bonus")
+		else:
+			stats.kegels = stats.get("kegels", 0) + 1
+			var p := pts(base + Config.SCORE.kegel * e.chain)
+			_add_score(p, e.point, "%s +%d" % [{"kaas": "KAASKOP!", "fust": "GETAPT!"}.get(e.get("by", ""), "KEGELEN!"), p], "bonus")
+			street.cheer(e.chain)
+			if e.chain >= 2:
+				effects.popup_screen("STRIKE! x%d" % (e.chain + 1), "big", 0.5, 0.3, 1.5)
+				Sfx.cheer()
+
+
 func _produce_shot(f: Dictionary) -> void:
 	var at: Vector3 = (f.node as Node3D).global_position
 	var res: Array = market.pop(f)
@@ -506,11 +646,12 @@ func _knife_shot(k: Dictionary) -> void:
 
 func _boss_proj_shot(p: Dictionary) -> void:
 	var rocket: bool = p.kind == "rocket"
+	var label: String = p.get("label", "RAKET NEERGESCHOTEN!" if rocket else "BAND GERAAKT!")
 	var pos = boss.destroy_projectile(p)
 	stats.knives += 1
 	fill_meter(Config.BULLET_TIME.fill_knife)
 	var kp = pts(Config.SCORE.rocket if rocket else Config.SCORE.knife)
-	_add_score(kp, pos, ("RAKET NEERGESCHOTEN! +%d" if rocket else "BAND GERAAKT! +%d") % kp, "bonus")
+	_add_score(kp, pos, label + " +%d" % kp, "bonus")
 	hud.hit(false)
 
 
@@ -538,9 +679,10 @@ func _boss_hit(part: String, dmg: float, point: Vector3) -> bool:
 			fill_meter(0.35)
 			_add_score(p, point, "+%d" % p, "bonus")
 			if not head:
-				effects.popup_screen("%s ERAF!" % Fatbiketron.PART_NAMES[part], "big", 0.5, 0.3, 1.6)
-				if boss.bikes_left() == 0:
-					effects.popup_screen("HET HOOFD IS KWETSBAAR!", "bonus", 0.5, 0.42, 2.2)
+				var txt: Array = boss.broken_text(part)
+				effects.popup_screen(txt[0], "big", 0.5, 0.3, 1.6)
+				if txt[1] != "":
+					effects.popup_screen(txt[1], "bonus", 0.5, 0.42, 2.2)
 			return true
 	return false
 
@@ -585,6 +727,11 @@ func _step_fireworks(dt: float, inp) -> void:
 
 func start_boss() -> void:
 	view_yaw = 0.0
+	_pick_boss()
+	stats.boss_label = "La Stoeris" if boss is LaStoeris else ("Fatte Kerst" if boss is FatteKerst else "Fatbiketron")
+	stats.boss_parts_total = 4 if boss is LaStoeris else 6
+	stats.boss_win = false
+	stats.boss_parts = 0
 	boss.player_eye = world.eye
 	state = "boss_intro"
 	time = 0.0
@@ -616,14 +763,15 @@ func _step_boss_intro(dt: float, inp) -> void:
 
 ## Called by the boss when its name card appears.
 func boss_card() -> void:
-	hud.boss_card("FATBIKETRON", "5 fatbikes · 1 doel: jouw ijsje")
+	var c: Array = boss.card()
+	hud.boss_card(c[0], c[1])
 
 
 ## Called by the boss when the intro is over.
 func boss_fight_start() -> void:
 	state = "boss"
 	hud.set_cinematic(false)
-	hud.show_boss(true)
+	hud.show_boss(true, boss.card()[0])
 	Sfx.restart_music(true)
 	Sfx.go()
 	var healed = hearts < max_hearts
@@ -633,7 +781,7 @@ func boss_fight_start() -> void:
 	world.reset_ijsje()
 	weapons.add_rockets(3)
 	hud.message("VERSLA HEM!", 1.2)
-	effects.popup_screen("OBER: VERS IJSJE%s + 3 RAKETTEN!" % (" +1 ♥" if healed else ""), "bonus", 0.5, 0.72, 2.6)
+	effects.popup_screen("%s: VERS IJSJE%s + 3 RAKETTEN!" % [Config.MAP.get("waiter", "OBER"), " +1 ♥" if healed else ""], "bonus", 0.5, 0.72, 2.6)
 
 
 ## Called by the boss when it has fallen apart.
@@ -645,11 +793,79 @@ func boss_defeated() -> void:
 	var bonus = pts(Config.SCORE.boss_win + Config.SCORE.boss_heart * hearts)
 	score += bonus
 	hud.show_boss(false)
-	effects.popup_screen("FATBIKETRON VERSLAGEN!", "big", 0.5, 0.3, 2.6)
+	effects.popup_screen(boss.defeat_text(), "big", 0.5, 0.3, 2.6)
 	effects.popup_screen("BONUS +%d" % bonus, "bonus", 0.5, 0.45, 2.6)
 	Sfx.cheer()
 	var id = _round_id
-	get_tree().create_timer(2.8).timeout.connect(func(): if id == _round_id and state == "boss_won": end_round("PLEIN BEVRIJD!"))
+	if boss is LaStoeris:
+		get_tree().create_timer(4.0).timeout.connect(func(): if id == _round_id and state == "boss_won": start_finale())
+	elif adventure and phase == "square2":
+		get_tree().create_timer(2.8).timeout.connect(func(): if id == _round_id and state == "boss_won": _after_boss_walk())
+	else:
+		var last := "KERST GERED!" if boss is FatteKerst else "PLEIN BEVRIJD!"
+		get_tree().create_timer(5.0 if boss is FatteKerst else 2.8).timeout.connect(func(): if id == _round_id and state == "boss_won": end_round(last))
+
+
+## Campaign: FATBIKETRON is beaten on the Donutplein, so up and on to Wollahbi.
+func _after_boss_walk() -> void:
+	state = "playing"
+	hud.show_boss(false)
+	hud.set_cinematic(false)
+	world.fold_parasol(false)
+	Sfx.restart_music(false)
+	Sfx.set_intensity("game")
+	effects.popup_screen("PLEIN BEVRIJD!", "big", 0.5, 0.3, 2.0)
+	_start_walk_out(2)
+
+
+# ------------------------------------------------------------ the party on the Oude Markt
+
+## The walk across the Oude Markt after La Stoeris (Godot points, in the square's frame).
+const FINALE_WALK := [[0, -11.55], [0.6, -9.0], [3.5, -4.0], [8.0, 1.5], [9.5, 8.0], [8.0, 14.0], [4.0, 17.5], [-0.5, 17.0], [-3.0, 13.0]]
+
+
+func start_finale() -> void:
+	state = "finale"
+	view_yaw = 0.0
+	_end_bullet_time(true)
+	bt.scale = 1.0
+	riders.flee(["FEEST!", "HOERA!", "WEG MET DIE FIETS!"])
+	hud.show_boss(false)
+	hud.set_cinematic(true)
+	weapons.root.visible = false
+	world.fold_parasol(true)
+	world.hold_ijsje(camera)
+	Sfx.restart_music(false)
+	Sfx.set_intensity("title")
+	var o := Config.OFFSET
+	var pts := []
+	for q in FINALE_WALK:
+		pts.append(Config.B(q[0], q[1]) + o)
+	var tower := Config.B(-16.0, 26.0) + o
+	var tm = world.square.find_child("Church_Tower", true, false) if world.square else null
+	if tm:
+		tower = (tm as Node3D).global_position
+	var lying: Vector3 = boss.lying_at() if boss is LaStoeris and boss.state == "dead" else pts[4]
+	finale.start(self, pts, tower + Vector3(0, 0, 0), tower, lying)
+	stats.liberated = true
+
+
+func _step_finale(dt: float, inp) -> void:
+	riders.step(dt, NO_SPAWN, elapsed())
+	boss.step(dt)
+	var over := finale.step(dt)
+	if finale.rail:
+		_set_player(finale.rail.eye, finale.rail.vel, finale.rail.forward())
+		view_yaw = finale.rail.view_yaw
+	# look along the walk, a little up at the fireworks; at the end up at the tower
+	inp.yaw = lerp_angle(inp.yaw, 0.0, minf(1.0, dt * 1.2))
+	var up := 0.12 if finale.rail and not finale.rail.done else 0.42
+	inp.pitch = lerpf(inp.pitch, up, minf(1.0, dt * 1.2))
+	inp.zoom_toggle = false
+	weapons.root.visible = false
+	hud.set_score(score)
+	if over or (finale.t > 3.0 and (inp.fire_pressed or inp.keys_pressed.has(KEY_SPACE) or inp.keys_pressed.has(KEY_ENTER))):
+		end_round("ENSCHEDE BEVRIJD!")
 
 
 func _eject_shell(shell: Node3D) -> void:
@@ -694,6 +910,7 @@ func _add_score(n: int, pos: Vector3, text := "", cls := "") -> void:
 
 
 func _score_kills(kills: Array) -> void:
+	street.cheer(kills.size())
 	var bodies = 0
 	for k in kills:
 		var r: Dictionary = k.rider
@@ -780,6 +997,9 @@ func step(dt: float, inp) -> void:
 	if state == "fireworks":
 		_step_fireworks(dt, inp)
 		return
+	if state == "finale":
+		_step_finale(dt, inp)
+		return
 	if state != "playing" and state != "boss" and state != "boss_won":
 		return
 	var fighting: bool = state != "playing"
@@ -811,9 +1031,9 @@ func step(dt: float, inp) -> void:
 		if ceili(time) != prev_sec and time <= 5 and time > 0:
 			Sfx.tick()
 		var intensity := Config.round_intensity(elapsed(), round_time)
-		var later := phase == "square2" or phase == "square3"
+		var later := phase == "square2" or phase == "square3" or phase == "square4"
 		if later:   # the later squares of the adventure start busy
-			intensity = maxf(intensity, 0.55 if phase == "square2" else 0.65)
+			intensity = maxf(intensity, {"square2": 0.55, "square3": 0.65, "square4": 0.75}[phase])
 		var diff = Config.difficulty(intensity, level)
 		if round_time > 60 and elapsed() >= next_refill and time > 5:
 			next_refill += 60
@@ -826,11 +1046,17 @@ func step(dt: float, inp) -> void:
 			Sfx.ready_sound()
 		riders.step(gdt, diff, elapsed() + (60.0 if later else 0.0))
 		_step_coaster(gdt)
+	bullet_cam.cool(dt)
+	if winter.active:
+		winter.time_scale = bt.scale
+		_score_rules(winter.step_rules())
+	street.time_scale = bt.scale
+	_score_rules(street.step(gdt))
 	weapons.step(dt, inp)
 	weapons.try_fire(inp)
 	_update_projectiles(dt * maxf(bt.scale, 0.5))
 	hud.set_score(score)
-	if phase == "square2" or phase == "square3":   # just sat down: turn back to the square
+	if phase == "square2" or phase == "square3" or phase == "square4":   # just sat down: turn back to the square
 		view_yaw = lerp_angle(view_yaw, 0.0, minf(1.0, dt * 2.0))
 	if not fighting and not walking:
 		hud.set_time(time)
@@ -838,9 +1064,16 @@ func step(dt: float, inp) -> void:
 			if phase == "square1":
 				_start_walk_out(1)
 			elif phase == "square2":
-				_start_walk_out(2)
+				if boss_on:   # FATBIKETRON lives on the Donutplein
+					start_boss()
+				else:
+					_start_walk_out(2)
+			elif phase == "square3":
+				_start_walk_out(3)
 			elif boss_on:
 				start_boss()
+			elif Config.map_id == "oudemarkt":
+				start_finale()
 			else:
 				start_fireworks()
 
@@ -903,9 +1136,13 @@ func _leg_data(n: int) -> Dictionary:
 		return {"from": "pleintje", "to": "donut", "frame": "route", "walk": A.walk, "end_look": A.end_look, "leave": A.leave,
 			"arrive": A.arrive, "hide": A.hide_pleintje, "show": A.show_donut, "stops": A.stops, "events": A.events,
 			"title": "IJSJE MEE, OP NAAR HET DONUTPLEIN!"}
-	var d: Dictionary = A.leg2.duplicate()
-	d.merge({"from": "donut", "to": "wollahbi", "frame": "donut", "title": "IJSJE MEE, OP NAAR WOLLAHBI!"})
-	return d
+	if n == 2:
+		var d: Dictionary = A.leg2.duplicate()
+		d.merge({"from": "donut", "to": "wollahbi", "frame": "donut", "title": "IJSJE MEE, OP NAAR WOLLAHBI!"})
+		return d
+	var d3: Dictionary = A.leg3.duplicate()
+	d3.merge({"from": "wollahbi", "to": "oudemarkt", "frame": "oudemarkt", "title": "IJSJE MEE, OP NAAR DE OUDE MARKT!"})
+	return d3
 
 
 ## A rider list with each spec's frame attached (for _spawn_scripted).
@@ -941,6 +1178,8 @@ func _start_walk_out(n := 1) -> void:
 	world.hold_ijsje(camera)
 	hud.message("OPSTAAN!", 1.3)
 	effects.popup_screen(L.title, "bonus", 0.5, 0.7, 2.4)
+	if n == 3:   # the sun goes down on the way to Enschede
+		world.set_mood("dusk", 40.0)
 	Sfx.go()
 
 
@@ -1028,7 +1267,7 @@ func _ambush_start() -> void:
 
 
 func _sit_down() -> void:
-	phase = "square2" if leg == 1 else "square3"
+	phase = "square%d" % (leg + 1)
 	rail = null
 	world.activate(_marks.to)
 	for id in world.models:
@@ -1043,7 +1282,7 @@ func _sit_down() -> void:
 	time = Config.ADVENTURE.square_time
 	round_time = time
 	next_refill = INF
-	effects.popup_screen("%s: VERS IJSJE!%s" % ["HENRI" if leg == 1 else "IJSKIOSK", " +1 ♥" if healed else ""], "bonus", 0.5, 0.7, 2.4)
+	effects.popup_screen("%s: VERS IJSJE!%s" % [["HENRI", "IJSKIOSK", "OBER"][leg - 1], " +1 ♥" if healed else ""], "bonus", 0.5, 0.7, 2.4)
 	hud.message("SCHIETEN!", 0.9)
 	Sfx.ready_sound()
 

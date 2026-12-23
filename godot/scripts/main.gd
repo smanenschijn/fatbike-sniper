@@ -239,6 +239,7 @@ func show_title() -> void:
 	hud.show_title(true)
 	hud.show_home()
 	hud.sync_options(settings)
+	game.bullet_cam.cancel()
 	game.state = "idle"
 	game.phase = ""
 	game.view_yaw = 0.0
@@ -295,6 +296,7 @@ func start_game() -> void:
 
 
 func pause() -> void:
+	game.bullet_cam.finish()
 	mode = "paused"
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	hud.show_pause(true)
@@ -475,6 +477,10 @@ func _process(delta: float) -> void:
 	if _fps_label:
 		_fps_label.text = "%d fps" % Engine.get_frames_per_second()
 	var dt = minf(delta, 0.05)
+	var flying: bool = mode == "playing" and game.bullet_cam.active
+	if flying:   # the bullet camera: the world crawls (Engine.time_scale), the camera doesn't
+		game.step_bullet_cam(dt, minf(delta / Engine.time_scale, 0.05), inp)
+		weapons.root.visible = false
 	if mode == "title" or mode == "ended":
 		demo_t += dt
 		riders.step(dt, DEMO_DIFF, 30.0)
@@ -485,7 +491,8 @@ func _process(delta: float) -> void:
 			pause()
 	if mode != "playing" and not _fingers.is_empty():
 		_release_fingers()
-	if mode == "playing":
+	hud.game_dim(flying)
+	if mode == "playing" and not flying:
 		game.step(dt, inp)
 		camera.rotation = Vector3(inp.pitch, inp.yaw + game.view_yaw, 0)
 		if inp.pending_aim == null:
@@ -500,6 +507,9 @@ func _process(delta: float) -> void:
 		var s = effects.shake * effects.shake * 0.06
 		camera.position += Vector3(randf_range(-0.5, 0.5) * s, randf_range(-0.5, 0.5) * s, 0)
 		camera.rotation.z = randf_range(-0.5, 0.5) * s * 0.5
+	if mode == "playing" and game.bullet_cam.active:
+		camera.global_transform = game.bullet_cam.xf
+		camera.fov = game.bullet_cam.fov
 	if mode != "paused":
 		var wdt = dt * game.time_scale() if mode == "playing" else dt
 		effects.step(wdt)
@@ -507,6 +517,61 @@ func _process(delta: float) -> void:
 		game.market.step(wdt)
 	inp.end_frame()
 	_auto_step(dt)
+
+
+## Debug: walk the current rail (and every scripted rider path on it) with a small upright capsule and print
+## what it bumps into: "[path] walk 123m (x, z): Bld_272583712" (Blender frame names, Godot world coords).
+func _path_check() -> void:
+	var space := world.get_world_3d().direct_space_state
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.35
+	cap.height = 1.2   # from 0.5 m up: steps and kerbs don't count
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = cap
+	var hit := func(p: Vector3) -> String:
+		q.transform = Transform3D(Basis(), p + Vector3(0, 1.1, 0))
+		var res := space.intersect_shape(q, 4)
+		var names := []
+		for r in res:
+			var n: Node = r.collider
+			while n and not (n is MeshInstance3D):
+				n = n.get_parent()
+			var nm := String(n.name) if n else "?"
+			if n and n.get_parent():
+				nm = String(n.get_parent().name) + "/" + nm
+			if not names.has(nm):
+				names.append(nm)
+		return ", ".join(names)
+	var rail: Rail = game.rail
+	var last := ""
+	var d := 0.0
+	while d < rail.length:
+		var p := rail.curve.sample_baked(d)
+		var h: String = hit.call(p)
+		if h != "" and h != last:
+			print("[path] walk %.0fm (%.1f, %.1f): %s" % [d, p.x, p.z, h])
+		last = h
+		d += 0.5
+	for st in rail.stops + rail.events:
+		for rd in st.riders:
+			var pts := []
+			var path = rd[2]
+			if path is Dictionary:
+				continue
+			for pp in path:
+				pts.append(Config.AP(rd[4] if rd.size() > 4 else "route", pp))
+			var c := Riders.smooth_curve(pts, true)
+			var L := c.get_baked_length()
+			var t := 0.0
+			var lastr := ""
+			while t < L:
+				var p := c.sample_baked(t)
+				var h: String = hit.call(p)
+				if h != "" and h != lastr:
+					print("[path] rider@%.1fs %.0fm (%.1f, %.1f): %s" % [rd[0], t, p.x, p.z, h])
+				lastr = h
+				t += 0.5
+	print("[path] done, walk %.0f m" % rail.length)
 
 
 ## Project the riders' threats to screen space for the HUD (rings on screen, arrows on the edge).
@@ -560,7 +625,7 @@ func _parse_auto_args() -> void:
 		elif a == "--adventure":
 			adventure = true
 			_auto.play = true
-		elif a.begins_with("--phase="):   # jump ahead in the adventure: walk_out | route | walk_in | square2 | walk2 | route2 | walk_in2 | square3
+		elif a.begins_with("--phase="):   # jump ahead in the adventure: walk_out | route | walk_in | square2 | walk2 | route2 | walk_in2 | square3 | walk3 | route3 | walk_in3 | square4 | finale
 			adventure = true
 			_auto.phase = a.substr(8)
 		elif a.begins_with("--routeat="):  # with --phase=route: skip to this many metres along the walk
@@ -572,15 +637,26 @@ func _parse_auto_args() -> void:
 			_auto.nolegs = true
 		elif a == "--coaster":   # a fatbiker on the roller coaster right away; autoplay aims at the ones on the rails
 			_auto.coaster = true
+		elif a == "--bulletcam":   # as soon as someone is far enough: a sniper headshot with the bullet camera, 7 screenshots of it
+			_auto.bcam = 0
+			_auto.still = true
+		elif a == "--toytest":   # shoot the square's own toy (Street): the clock, the cheese stall, the balloons, the kegs
+			_auto.toy = 0
+			_auto.still = true
+		elif a == "--icetest":   # DE ELFBIKETOCHT: riders into a hole in the ice, then one that goes down and bowls three others over
+			_auto.icetest = 0
+			_auto.still = true
 		elif a == "--god":   # can't lose hearts (smoke tests)
 			_auto.god = true
 		elif a == "--noboss":
 			settings.boss = false
 		elif a == "--boss":
 			_auto.boss = true
+			settings.boss = true
 		elif a == "--bossfight":
 			_auto.boss = true
 			_auto.skip_intro = true
+			settings.boss = true
 		elif a.begins_with("--shots="):   # extra screenshots at these seconds: <autoshot>_<t>.png
 			_auto.shots = Array(a.substr(8).split(",")).map(func(x): return float(x))
 		elif a.begins_with("--smooth="):   # with --autoplay: glide the aim onto riders at this rate (promo videos)
@@ -602,10 +678,24 @@ func _parse_auto_args() -> void:
 			riders.force_variant = a.substr(8)
 		elif a.begins_with("--weapon="):   # start with this weapon (1 = katapult ... 5 = ijsmachine)
 			_auto.weapon = int(a.substr(9)) - 1
+		elif a == "--pathcheck":   # with --phase=walkN: list everything solid the walk and its scripted riders pass through
+			_auto.pathcheck = true
+		elif a == "--riderlog":   # print the nearest rider's distance (and whether it's in view) every second
+			_auto.riderlog = 0.0
+		elif a == "--still":   # start a round but don't shoot (look-around screenshots)
+			_auto.still = true
+		elif a.begins_with("--at="):   # with --still: stand here instead of the seat, Blender "x,y[,eye height]"
+			var ap := a.substr(5).split(",")
+			_auto.at = Config.B(float(ap[0]), float(ap[1]), float(ap[2]) if ap.size() > 2 else 1.7)
+		elif a.begins_with("--mood="):   # day | dusk: compare a square with photos in daylight
+			_auto.mood = a.substr(7)
+		elif a.begins_with("--look="):   # with --still: look this way, "yaw,pitch" in degrees (yaw + = left)
+			var lp := a.substr(7).split(",")
+			_auto.look = Vector2(deg_to_rad(float(lp[0])), deg_to_rad(float(lp[1]) if lp.size() > 1 else 0.0))
 	if _auto.has("shot"):
 		_auto.t = 0.0
 		_auto.wait = _auto.get("wait", 6.0)
-		if _auto.get("play", false) or _auto.get("boss", false) or _auto.has("phase"):
+		if _auto.get("play", false) or _auto.get("boss", false) or _auto.has("phase") or _auto.get("still", false):
 			start_game()
 
 
@@ -616,6 +706,71 @@ func _auto_step(dt: float) -> void:
 	if _auto.has("weapon") and mode == "playing" and game.state == "playing":
 		weapons.select(_auto.weapon, true)
 		_auto.erase("weapon")
+	if _auto.has("toy") and mode == "playing" and game.state == "playing":
+		_auto.toy_t = _auto.get("toy_t", 0.0) + dt
+		if not _auto.has("toy_r") and _auto.toy_t > 2.2:
+			_auto.toy_r = true
+			for i in 5:
+				var x := -6.0 + i * 2.6
+				riders.spawn_path("normal", [Vector3(x - 6.0, 0, -1.5 - i), Vector3(x + 2.0, 0, -1.0 - i * 0.6), Vector3(x + 26.0, 0, -1.0)], 0.5)
+		if _auto.toy_t > 3.5 + 0.5 * _auto.toy and _auto.toy < 9:
+			_auto.toy += 1
+			var st: Street = game.street
+			var at = null
+			if not st._bells.is_empty():
+				at = st._bells[0].pts[0] if _auto.toy == 1 else null
+				for b in st._bells:   # a clock face you can see
+					for p in b.pts:
+						var w := world.raycast(world.eye, (p - world.eye).normalized(), 200.0)
+						if _auto.toy == 1 and not w.is_empty() and w.position.distance_to(p) < 0.3:
+							at = p.lerp(b.pts[0], 0.02)
+			elif not st._kegs.is_empty():
+				var up: Array = st._kegs.filter(func(k): return k.gone <= 0.0)
+				at = up[0].n.global_position + Vector3(0, 0.38, 0) if not up.is_empty() else null
+			elif not st._bunches.is_empty():
+				var b: Dictionary = st._bunches[1]
+				var i: int = b.up.find(true)
+				at = b.root.to_global(b.pts[i]) if i >= 0 else null
+			elif _auto.toy == 1:
+				for s in game.market.stalls:
+					if s.kind == "kaas" and at == null:
+						for up in [-0.5, -0.25, 0.1]:
+							var q: Vector3 = s.table + Vector3(0, up, 0)
+							var w := world.raycast(world.eye, (q - world.eye).normalized(), 200.0)
+							if not w.is_empty() and w.position.distance_to(q) < 1.3:
+								at = q
+			if at != null:
+				game.fire_hitscan(weapons.list[2], world.eye, [(at - world.eye).normalized()], null)
+				print("[toy] %d rolling=%d score=%d" % [_auto.toy, st._rolls.size(), game.score])
+	if _auto.has("icetest") and mode == "playing" and game.state == "playing":
+		_auto.ice_t = _auto.get("ice_t", 0.0) + dt
+		riders.spawn_timer = 99.0
+		if _auto.icetest == 0:
+			_auto.icetest = 1
+			game.winter.crack(Vector3(-4.5, 0, 0))
+			for i in 2:
+				riders.spawn_path("normal", [Vector3(-18 - i * 7, 0, -1.5), Vector3(-10, 0, -0.5), Vector3(-4.5, 0, 0), Vector3(20, 0, 0)], 1.0)
+		elif _auto.icetest == 1 and _auto.ice_t > 4.2:
+			_auto.icetest = 2
+			for i in 4:
+				var r := riders.spawn_path("normal", [Vector3(-8 + i * 2.1, 0, 4.5 - i * 0.25), Vector3(0 + i * 2.1, 0, 4.5 - i * 0.25), Vector3(24, 0, 4.5)], 1.0)
+				r.speed = 11.0 if i == 0 else 4.0
+		elif _auto.icetest == 2 and _auto.ice_t > 4.4:
+			_auto.icetest = 3
+			riders.damage(riders.list.filter(func(r): return r.speed == 11.0)[0], 9.0, Vector3.RIGHT, 6.0)
+	if _auto.has("bcam") and mode == "playing" and game.state == "playing":
+		if game.bullet_cam.active:
+			_auto.bcam_t = _auto.get("bcam_t", 0.0) + dt / Engine.time_scale
+			if _auto.bcam_t > 0.12 + 0.28 * _auto.bcam:
+				get_viewport().get_texture().get_image().save_png(_auto.shot.replace(".png", "_cam%d.png" % _auto.bcam))
+				_auto.bcam += 1
+		elif not _auto.has("bcam_t"):
+			for r in riders.list:
+				var hp: Vector3 = (r.model as Node3D).global_transform * Vector3(0.075, 1.6, 0)
+				var hd := hp.distance_to(world.eye)
+				if hd > 15.0 and hd < 30.0 and r.type == "normal" and world.raycast(world.eye, (hp - world.eye).normalized(), hd).is_empty():
+					game.fire_hitscan(weapons.list[2], world.eye, [(hp - world.eye).normalized()], null)
+					break
 	if _auto.has("boom") and mode == "playing" and game.state == "playing":
 		var vrid := get_viewport().get_viewport_rid()
 		if not _auto.has("perf"):
@@ -637,20 +792,49 @@ func _auto_step(dt: float) -> void:
 			_auto.calls = 0
 	if _auto.get("god", false) and mode == "playing":
 		game.hearts = maxi(game.hearts, 2)
+	if _auto.get("pathcheck", false) and game.rail and _auto.t > 1.0:
+		_auto.pathcheck = false
+		_path_check()
+	if _auto.has("riderlog") and mode == "playing" and game.state in ["playing", "boss"]:
+		_auto.riderlog += dt
+		if _auto.riderlog >= 1.0:
+			_auto.riderlog = 0.0
+			var best := INF
+			var seen := 0
+			for r in riders.list:
+				var p: Vector3 = (r.root as Node3D).global_position
+				var dd := p.distance_to(world.eye)
+				best = minf(best, dd)
+				if dd < 45.0 and not camera.is_position_behind(p + Vector3(0, 1, 0)):
+					seen += 1
+			var bs := ""
+			if game.state == "boss" and game.boss is LaStoeris:
+				bs = " stoeris=%.0fm phase=%d" % [(game.boss.root as Node3D).global_position.distance_to(world.eye), game.boss.phase]
+			print("[riders] t=%.0f n=%d in_view=%d nearest=%.1fm%s" % [game.elapsed(), riders.list.size(), seen, best, bs])
+	if _auto.has("at") and mode == "playing":
+		world.eye = _auto.at + Config.OFFSET
+	if _auto.has("mood") and mode == "playing" and world.mood != _auto.mood:
+		world.set_mood(_auto.mood)
+	if _auto.has("look") and mode == "playing":
+		inp.yaw = _auto.look.x
+		inp.pitch = _auto.look.y
 	if _auto.has("phase") and game.state == "playing" and not _auto.has("phase_done"):
 		_auto.phase_done = true
 		match _auto.phase:
 			"walk_out":
 				game.time = 0.05
-			"route", "walk_in", "square2", "walk2", "route2", "walk_in2", "square3":
+			"route", "walk_in", "square2", "walk2", "route2", "walk_in2", "square3", "walk3", "route3", "walk_in3", "square4", "finale":
 				# --routeat: metres past the end of the square you leave (leg 2: the Donutplein's market road)
 				var ph: String = _auto.phase
+				var target: int = {"square2": 1, "square3": 2, "square4": 3, "finale": 3}.get(ph, 3 if ph.ends_with("3") else (2 if ph.ends_with("2") else 1))
 				game._start_walk_out(1)
-				if ph.ends_with("2") or ph == "square3":
-					game._sit_down()   # skip ahead to the Donutplein
-					Config.use_map("donut", Config.AP("donut", [0, 0]))
-					game._start_walk_out(2)
-					ph = {"walk2": "walk_out", "route2": "route", "walk_in2": "walk_in", "square3": "square2"}[ph]
+				var squares := {1: "donut", 2: "wollahbi"}
+				for L in range(1, target):
+					game._sit_down()   # skip ahead to the next square
+					Config.use_map(squares[L], Config.AP(squares[L], [0, 0]))
+					game._start_walk_out(L + 1)
+				ph = {"walk2": "walk_out", "route2": "route", "walk_in2": "walk_in", "square3": "square2", "walk3": "walk_out",
+					"route3": "route", "walk_in3": "walk_in", "square4": "square2", "finale": "square2"}.get(ph, ph)
 				var at: float = game._marks.leave + _auto.get("route_at", 0.0)
 				if ph == "walk_out":
 					at = 0.0
@@ -663,22 +847,31 @@ func _auto_step(dt: float) -> void:
 					ev.fired = ev.d < at - 25.0
 				for st in game.rail.stops:
 					st.done = st.d < at - 0.5
-	if _auto.get("boss", false) and game.state == "playing" and not _auto.has("boss_started"):
+	if _auto.get("boss", false) and game.state == "playing" and not _auto.has("boss_started") and (not game.adventure or game.phase == _auto.get("phase", "")):
 		_auto.boss_started = true
 		game.time = 0.05
+	if _auto.get("phase", "") == "finale" and game.phase == "square4" and game.state == "playing" and not _auto.has("finale_started"):
+		_auto.finale_started = true
+		game.start_finale()
 	if _auto.get("skip_intro", false) and game.state == "boss_intro" and game.boss.state == "intro" and game.boss._intro.get("stage", "") != "card":
 		game.boss.skip_intro()
-	if _auto.get("nolegs", false) and game.state == "boss" and game.boss.state == "fight":
+	if _auto.get("nolegs", false) and game.state == "boss" and game.boss.state == "fight" and game.boss is Fatbiketron:
 		_auto.erase("nolegs")
 		for leg in ["LegL", "LegR"]:
 			game.boss.damage(leg, 999.0, game.boss._part_center(leg))
-	if _auto.get("play", false) and mode == "playing" and game.state == "boss":
+	if _auto.get("play", false) and mode == "playing" and game.state == "boss" and not game.boss.targets().is_empty():
 		# aim at a random boss part and fire now and then
-		var part = ["LegL", "LegR", "Torso", "ArmL", "ArmR", "Head"].filter(func(k): return game.boss.parts[k].alive and (k != "Head" or game.boss.head_open))
-		if not part.is_empty():
-			if not _auto.has("part") or not game.boss.parts[_auto.part].alive or fmod(_auto.t, 4.0) < dt:
-				_auto.part = part.pick_random()
-			var d = (game.boss._part_center(_auto.part) - world.eye).normalized()
+		var targets: Array = game.boss.targets()
+		var target = null
+		for t in targets:
+			if t.part == _auto.get("part", ""):
+				target = t
+		if target == null or fmod(_auto.t, 4.0) < dt:
+			target = targets.pick_random() if not targets.is_empty() else null
+			if target:
+				_auto.part = target.part
+		if target:
+			var d = (target.pos - world.eye).normalized()
 			if _auto.has("smooth"):
 				var k := minf(1.0, dt * _auto.smooth)
 				inp.yaw = lerp_angle(inp.yaw, atan2(-d.x, -d.z) - game.view_yaw, k)
@@ -689,8 +882,8 @@ func _auto_step(dt: float) -> void:
 			if fmod(_auto.t, 0.5) < dt:
 				inp.fire_pressed = true
 				inp.fire_down = true
-	elif _auto.get("play", false) and mode == "playing" and game.state == "playing":
-		# aim at the nearest rider and fire every now and then
+	elif _auto.get("play", false) and mode == "playing" and (game.state == "playing" or game.state == "boss"):
+		# aim at the nearest rider and fire every now and then (La Stoeris' staff too)
 		var best = null
 		var watching := false
 		if _auto.get("coaster", false):

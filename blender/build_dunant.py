@@ -725,7 +725,7 @@ def main():
     if '--no-ao' not in argv:
         import bake_ao
         # the ground box Ground_Klinkers: 160 x 130 m around (0, 15)
-        bake_ao.bake(root, 'dunant', os.path.join(ROOT, 'assets', 'textures'), (-80.0, -50.0, 160.0, 130.0), templates)
+        bake_ao.bake(root, 'dunant', os.path.join(ROOT, 'assets', 'textures'), (-80.0, -50.0, 160.0, 130.0), templates, join=True)
     scene = bpy.context.scene
     objs = [root] + list(root.children_recursive)
     meshes = [o for o in objs if o.type == 'MESH']

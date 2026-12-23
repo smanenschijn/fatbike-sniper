@@ -238,6 +238,24 @@ func _skeleton_meshes() -> Array:
 	return out
 
 
+func card() -> Array:
+	return ["FATBIKETRON", "5 fatbikes · 1 doel: jouw ijsje"]
+
+
+func defeat_text() -> String:
+	return "FATBIKETRON VERSLAGEN!"
+
+
+## What the game shows when a part breaks: [big popup, extra line or ""].
+func broken_text(part: String) -> Array:
+	return ["%s ERAF!" % PART_NAMES[part], "HET HOOFD IS KWETSBAAR!" if bikes_left() == 0 else ""]
+
+
+## Shootable targets now, for the autoplay: [{part, pos}]
+func targets() -> Array:
+	return PARTS.filter(func(k): return parts[k].alive and (k != "Head" or head_open)).map(func(k): return {"part": k, "pos": _part_center(k)})
+
+
 func bikes_left() -> int:
 	return BIKES.filter(func(k): return parts[k].alive).size()
 

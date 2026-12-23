@@ -20,9 +20,16 @@ uniform float ao_light_affect = 0.35;
 
 void fragment() {
 	vec2 uv = UV * uv_scale;
-	vec3 rel = texture(albedo_tex, uv).rgb / max(tex_avg, vec3(0.002));
+	vec3 photo = texture(albedo_tex, uv).rgb;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	photo = pow(photo, vec3(2.2));   // that renderer (web) works in sRGB, this recolouring is linear: there and back
+#endif
+	vec3 rel = photo / max(tex_avg, vec3(0.002));
 	rel = mix(vec3(1.0), rel, contrast);
 	ALBEDO = clamp(target * rel, 0.0, 1.0);
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	ALBEDO = pow(ALBEDO, vec3(1.0 / 2.2));
+#endif
 	NORMAL_MAP = texture(normal_tex, uv).rgb;
 	NORMAL_MAP_DEPTH = normal_strength;
 	vec3 arm = texture(arm_tex, uv).rgb;

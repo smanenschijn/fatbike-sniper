@@ -6,6 +6,7 @@ import math
 import os
 import random
 import struct
+import sys
 import wave
 
 RATE = 22050
@@ -143,6 +144,24 @@ SOUNDS = {
                  + [(0.25 + i * 0.07 + random.uniform(0, 0.05), noise(0.03, 'highpass', 3500, gain=0.35)) for i in range(14)]),
     'rev': (1.6, [(0, tone(55, 1.5, 'sawtooth', 150, 0.35, 0.1)), (0, tone(110, 1.5, 'square', 300, 0.1, 0.1)),
                   (0, noise(1.5, 'lowpass', 400, 1600, gain=0.4, attack=0.1))]),
+    # the Oude Markt finale: the Grote Kerk's bell (inharmonic partials, long decay), applause, La Stoeris' roller shutter
+    'churchbell': (3.6, [(0, tone(196 * k, 3.5, 'sine', None, g, 0.003)) for k, g in
+                         ((0.5, 0.28), (1.0, 0.42), (1.19, 0.24), (1.5, 0.18), (2.0, 0.16), (2.74, 0.1), (3.76, 0.06))]),
+    'applause': (3.0, [(random.uniform(0, 2.6), noise(0.03, 'bandpass', random.uniform(1500, 3500), None, 2, 0.22)) for _ in range(170)]
+                 + [(0, noise(2.9, 'bandpass', 1200, None, 1, 0.12, 0.3))]),
+    'shutter': (2.0, [(i * 0.09, noise(0.05, 'bandpass', 2200, 1500, 3, 0.4)) for i in range(20)]
+                + [(0, noise(1.9, 'lowpass', 600, None, gain=0.3, attack=0.1))]),
+    # DE ELFBIKETOCHT: ice that lets go (a laser-like chirp, as on real lakes), a splash, sleigh bells, a fat laugh
+    'ice_crack': (1.6, [(0, noise(0.09, 'highpass', 2500, gain=1.0)), (0, tone(2600, 0.5, 'sine', 140, 0.45, 0.001)), (0.05, tone(1900, 0.7, 'sine', 90, 0.35, 0.001)),
+                        (0, noise(0.8, 'lowpass', 700, 90, gain=0.9)), (0, tone(70, 0.6, 'sine', 32, 0.8))]
+                  + [(0.12 + i * 0.09, noise(0.04, 'bandpass', 3200, 1200, 3, 0.4)) for i in range(7)]),
+    'plons': (1.3, [(0, noise(0.5, 'lowpass', 1400, 220, gain=1.0, attack=0.02)), (0.12, noise(0.9, 'bandpass', 900, 2600, 1.2, 0.5, 0.12)), (0, tone(150, 0.3, 'sine', 50, 0.7))]
+              + [(0.35 + i * 0.11, tone(420 + 90 * i, 0.09, 'sine', 900 + 120 * i, 0.2)) for i in range(5)]),
+    'sleigh': (2.0, [(i * 0.24 + d, tone(f, 0.2, 'sine', None, 0.07, 0.001)) for i in range(8) for d, f in ((0, 4200), (0.012, 5150), (0.02, 6300), (0.03, 4750))]
+               + [(i * 0.24, noise(0.06, 'highpass', 5200, gain=0.12)) for i in range(8)]),
+    'hoho': (1.9, [x for i, f in enumerate((118, 112, 98)) for x in ((i * 0.5, biquad(tone(f, 0.42, 'sawtooth', f * 0.72, 0.9, 0.03), 'bandpass', [480] * int(0.42 * RATE + 2), 1.6)),
+                                                                   (i * 0.5, biquad(tone(f, 0.42, 'sawtooth', f * 0.72, 0.8, 0.03), 'lowpass', [330] * int(0.42 * RATE + 2), 1.0)),
+                                                                   (i * 0.5, noise(0.07, 'bandpass', 1100, None, 1.5, 0.25)))]),
 }
 
 
@@ -158,7 +177,10 @@ def write(name, samples):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    only = sys.argv[1:]   # names: write just those
     for name, (dur, layers) in SOUNDS.items():
+        if only and name not in only:
+            continue
         b = Buf(dur)
         for t, s in layers:
             b.add(t, s)

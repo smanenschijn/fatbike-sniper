@@ -12,6 +12,8 @@ uniform vec3 ground : source_color = vec3(0.42, 0.36, 0.30);
 uniform float cloud_cover = 0.55;
 uniform float cloud_scale = 0.55;
 uniform float sun_size = 0.9995;
+uniform float stars = 0.0;
+uniform float aurora = 0.0;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
@@ -44,6 +46,26 @@ void sky() {
 	vec3 hz = mix(horizon, sun_glow, pow(toward, 3.0) * 0.6);
 	vec3 col = mix(hz, zenith, pow(h, 0.38));
 	col += sun_glow * pow(toward, 24.0) * 0.55 * LIGHT0_ENERGY * 0.4;    // big halo
+
+	if (stars > 0.0 && d.y > 0.0) {
+		vec3 g = d * 190.0;
+		vec3 id = floor(g);
+		float r = hash(id.xy + id.z * 17.3);
+		float s1 = step(0.9965, r) * (1.0 - smoothstep(0.08, 0.34, length(fract(g) - 0.5)));
+		col += vec3(0.8, 0.88, 1.0) * s1 * stars * smoothstep(0.08, 0.45, h) * (0.5 + 2.0 * fract(r * 977.0));
+	}
+	if (aurora > 0.0 && d.y > 0.02) {   // curtains of green fading to violet, high in the north
+		float az = atan(d.x, -d.z);
+		float curtain = 0.0;
+		for (int i = 0; i < 3; i++) {
+			float fi = float(i);
+			float base = 0.30 + 0.10 * fi + 0.09 * sin(az * (2.2 + fi) + fi * 2.1) + 0.05 * sin(az * 5.3 + fi);
+			float up = d.y - base;
+			float rays = 0.45 + 0.55 * noise(vec2(az * (26.0 + 9.0 * fi), fi * 7.0));
+			curtain = smoothstep(-0.025, 0.012, up) * exp(-max(up, 0.0) * 7.5) * rays * smoothstep(1.5, 0.25, abs(az - 0.25 + 0.2 * fi));
+			col += mix(vec3(0.12, 0.95, 0.52), vec3(0.5, 0.22, 0.9), clamp(up * 4.0, 0.0, 1.0)) * curtain * aurora * 0.14;
+		}
+	}
 
 	// painted clouds on a dome: two noise layers, soft-banded so they read as brush strokes
 	vec2 uv = d.xz / (d.y + 0.18) * cloud_scale;
