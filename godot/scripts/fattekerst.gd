@@ -154,7 +154,7 @@ func _build_model() -> void:
 		r.visible = false
 		add_child(r)
 		_ropes.append(r)
-	if not OS.has_feature("web"):   # the neon under the hull lights the ice
+	if not Config.is_web():   # the neon under the hull lights the ice
 		var l := OmniLight3D.new()
 		l.light_color = Color("38c8ff")
 		l.light_energy = 3.0

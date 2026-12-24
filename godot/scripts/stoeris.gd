@@ -732,7 +732,7 @@ func _turbo_on() -> void:
 	pivot.add_child(flame)
 	pivot.add_child(core)
 	var light: OmniLight3D = null
-	if not OS.has_feature("web"):
+	if not Config.is_web():
 		light = OmniLight3D.new()
 		light.light_color = Color("ff9a40")
 		light.omni_range = 7.0

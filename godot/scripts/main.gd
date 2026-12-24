@@ -74,7 +74,7 @@ func _ready() -> void:
 	camera.current = true
 	# Web: the browser hands us a canvas at the screen's full pixel density (a retina laptop: ~5 megapixels).
 	# Render the 3D world at no more than WEB_3D_PIXELS so the GPU keeps up; the HUD stays sharp.
-	if OS.has_feature("web"):
+	if Config.is_web():
 		get_viewport().size_changed.connect(_fit_3d_resolution)
 		_fit_3d_resolution()
 

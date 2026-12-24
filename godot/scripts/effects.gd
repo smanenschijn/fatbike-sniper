@@ -313,7 +313,7 @@ func muzzle_flash(pos: Vector3, size := 0.5) -> void:
 func flash_light(pos: Vector3, col: Color, energy: float, life: float, rng := 12.0) -> void:
 	# The web build (WebGL / Compatibility renderer) draws every mesh a light touches once more, and the first light
 	# stalls on a shader compile: the flash sprites carry the effect there on their own.
-	if OS.has_feature("web"):
+	if Config.is_web():
 		return
 	var l = OmniLight3D.new()
 	l.light_color = col

@@ -294,7 +294,7 @@ func step(dt: float) -> void:
 		_pick_t = 0.5
 		var near := stalls.filter(func(s2): return (s2.table as Vector3).distance_to(player_eye) < VENDOR_RANGE)
 		near.sort_custom(func(a, b): return (a.table as Vector3).distance_to(player_eye) < (b.table as Vector3).distance_to(player_eye))
-		_active = near.slice(0, MAX_VENDORS_WEB if OS.has_feature("web") else MAX_VENDORS)
+		_active = near.slice(0, MAX_VENDORS_WEB if Config.is_web() else MAX_VENDORS)
 	for st in stalls:
 		st.cd = maxf(0.0, st.cd - dt)
 		var v: Dictionary = st.vendor

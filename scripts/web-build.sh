@@ -33,4 +33,15 @@ for f in "$HOLD"/m/*.glb; do
   run "$(basename "$f")" --import
 done
 run "export" --export-release "Web" "$OUT"
-test -s "${OUT%.html}.pck"
+
+# The game data gets its own name per version, so a browser can never start an old copy it kept (and may keep this
+# one for good: nginx.conf). The old name stays as a link, for pages that were still open.
+cd "$(dirname "$OUT")"
+BASE=$(basename "$OUT" .html)
+test -s "$BASE.pck"
+NAME="$BASE-$(sha256sum "$BASE.pck" | cut -c1-12).pck"
+mv "$BASE.pck" "$NAME"
+ln -s "$NAME" "$BASE.pck"
+sed -i.bak "s/\"$BASE\.pck\":/\"$NAME\":/; s/const GODOT_CONFIG = {/&\"mainPack\":\"$NAME\",/" "$BASE.html"
+rm "$BASE.html.bak"
+[ "$(grep -o "$NAME" "$BASE.html" | wc -l)" -eq 2 ] || { echo "!! $BASE.html does not point to $NAME"; exit 1; }

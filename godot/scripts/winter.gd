@@ -99,8 +99,8 @@ func scan() -> void:
 	add_child(fill)
 	fill.look_at_from_position(Vector3(5, 8, 14), Vector3.ZERO)
 	_lights.append(fill)
-	if not OS.has_feature("web"):
-		mirror.use([_ice_mat])
+	mirror.use([_ice_mat])
+	if not Config.is_web():
 		for l in [[Vector3(17, 5.5, -15.5), Color(1.0, 0.72, 0.4), 5.0, 17.0], [Vector3(-15.5, 2.6, -12.0), Color(1.0, 0.62, 0.3), 4.0, 11.0],
 				[Vector3(0, 4.2, -27.0), Color(1.0, 0.75, 0.45), 3.0, 14.0], [Vector3(0.6, 3.6, 10.6), Color(1.0, 0.7, 0.42), 1.3, 6.0]]:
 			var o := OmniLight3D.new()
@@ -131,7 +131,7 @@ func _build_snowfall() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
 	mm.mesh = q
-	mm.instance_count = 900 if Config.is_touch() or OS.has_feature("web") else 1800
+	mm.instance_count = 900 if Config.is_touch() or Config.is_web() else 1800
 	for i in mm.instance_count:
 		mm.set_instance_transform(i, Transform3D())
 		mm.set_instance_custom_data(i, Color(randf(), randf(), randf(), randf()))

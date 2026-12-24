@@ -183,7 +183,7 @@ const MERGE_CELL := 32.0
 ## without a mesh, so their collision bodies and names (markers) keep working. Parasols keep their own meshes (they fold).
 ## Web only for now: the merged blocks lose Godot's automatic LODs, a fair trade in WebGL but untested on the phone apps.
 func _merge_static(m: Node3D) -> void:
-	if not OS.has_feature("web"):
+	if not Config.is_web():
 		return
 	var inv := m.global_transform.affine_inverse()
 	var groups := {}
@@ -341,7 +341,8 @@ func _pbr_material(src: BaseMaterial3D) -> ShaderMaterial:
 
 ## Real leaves on the trees: the crowns are smooth blobs (material "TreeLeaves"), so stick a coat of leaf clusters on
 ## them, one MultiMesh per crown mesh, shared by every tree that uses it. The blob stays as the dark inside.
-## Not on the web: that build is limited by draw calls.
+## Not in phone browsers; elsewhere on the web Mirror hides them when the computer can't keep up.
+const LEAVES := "tree_leaves"
 var _leaf_sets := {}      # mesh -> MultiMesh
 var _leaf_mats := {}
 const LEAF_DENSITY := 15.0   # clusters per square metre of crown
@@ -349,7 +350,7 @@ const LEAF_MAX := 1500
 
 
 func add_leaves(m: Node3D) -> void:
-	if OS.has_feature("web"):
+	if Config.is_web() and (Config.is_touch() or not Mirror.leaves_ok()):
 		return
 	for node in m.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
@@ -375,6 +376,7 @@ func add_leaves(m: Node3D) -> void:
 			mmi.material_override = _leaf_mats[mat.resource_name]
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # the blob throws the shadow
 			mmi.visibility_range_end = 62.0
+			mmi.add_to_group(LEAVES)
 			mi.add_child(mmi)
 
 
@@ -470,8 +472,16 @@ func _ao_atlas(n: Node) -> String:
 	return ""
 
 
+func _has_clock(mi: MeshInstance3D) -> bool:
+	return range(mi.mesh.get_surface_count() if mi.mesh else 0).any(func(si):
+		var mat := mi.mesh.surface_get_material(si)
+		return mat and mat.resource_name.begins_with("Clock"))
+
+
 func _keep_separate(n: Node, root: Node) -> bool:
 	if n is GeometryInstance3D and (n as GeometryInstance3D).material_override:   # the gracht's water shader
+		return true
+	if n.name.begins_with("Ground_") or n is MeshInstance3D and _has_clock(n):   # Street looks these up: puddles, the church bell
 		return true
 	while n and n != root:
 		if n.is_queued_for_deletion() or not (n as Node3D).visible or "Parasol" in n.name or n is Coaster or n.name.begins_with("Duck_") or n.name.begins_with("Pigeon_") \

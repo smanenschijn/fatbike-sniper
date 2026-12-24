@@ -2,7 +2,8 @@ class_name Mirror
 extends Node
 ## A planar mirror in the ground (y = 0): a second camera under the floor, at reduced size, whose picture the ice
 ## (ice.gdshader) and the wet paving (pbr_wet.gdshader) look up. One for the whole game: World.square decides who uses it.
-## Not on the web, where every extra draw call hurts: the shaders fall back on the sky's reflection.
+## In the browser it steps down by itself when the computer can't keep up (_watch); without a mirror the shaders fall
+## back on the sky's reflection. Phone browsers never get it.
 
 const GROUND_LAYER := 1 << 19     # the mirror itself, left out of its own image
 const SMALL_LAYER := 1 << 3       # chairs, bikes, people on the terrace: you'd never spot them, so the mirror skips them
@@ -17,6 +18,13 @@ var _vp: SubViewport
 var _cam: Camera3D
 var _env: Environment
 var _tick := 0
+## Web: 0 = every frame, 1 = smaller and every third frame, 2 = off, 3 = the leaves on the trees off as well.
+## Static: what this computer can do stays known when the square changes.
+static var _level := 0
+const MIN_FPS := 30.0
+const WATCH := 3.0
+var _watch_t := -6.0        # < 0: settling, don't measure yet
+var _watch_n := 0
 
 
 func setup(w: World, cam: Camera3D) -> void:
@@ -29,12 +37,14 @@ func use(p_mats: Array) -> void:
 	for m in mats:
 		if is_instance_valid(m):
 			m.set_shader_parameter("mirror", 0.0)
-	mats = [] if OS.has_feature("web") else p_mats
-	_set_on(not mats.is_empty())
+	mats = [] if Config.is_web() and Config.is_touch() else p_mats
+	_set_on(not mats.is_empty() and _level < 2)
+	_watch_t = -6.0
+	_watch_n = 0
 
 
 func pause(off: bool) -> void:
-	if not mats.is_empty() and off == on:
+	if not mats.is_empty() and off == on and _level < 2:
 		_set_on(not off)
 
 
@@ -79,20 +89,51 @@ func _build() -> void:
 	_cam.environment = _env
 
 
+## The browser: too slow for WATCH seconds on end? One step down, then look again.
+func _watch(dt: float) -> void:
+	if dt > 0.25:   # loading, or the tab was in the background
+		_watch_t = -1.0
+		_watch_n = 0
+		return
+	_watch_t += dt
+	if _watch_t < 0.0:
+		return
+	_watch_n += 1
+	if _watch_t < WATCH:
+		return
+	var fps := _watch_n / _watch_t
+	_watch_t = -1.5
+	_watch_n = 0
+	if fps >= MIN_FPS:
+		return
+	_level = 2 if mats.is_empty() and _level < 2 else _level + 1
+	print("[web] %d fps: effects down to level %d" % [fps, _level])
+	if _level >= 2:
+		_set_on(false)
+	if _level == 3:
+		get_tree().set_group(World.LEAVES, "visible", false)
+
+
+static func leaves_ok() -> bool:
+	return _level < 3
+
+
 ## Put the mirror camera where your eye would be under the ground. The shader looks the image up with this camera's own
 ## matrix, so it stays in place when the mirror runs at half the frame rate.
-func _process(_dt: float) -> void:
+func _process(dt: float) -> void:
+	if Config.is_web() and not Config.is_touch() and _level < 3:
+		_watch(dt)
 	if not on:
 		return
 	var win := get_viewport().get_visible_rect().size
 	var px := get_window().size
 	var touch := Config.is_touch()
-	var k := 0.36 if touch else 0.5
+	var k := 0.36 if touch or _level == 1 else 0.5
 	var want := Vector2i(maxi(64, int(px.x * k)), maxi(64, int(px.y * k)))
 	if (want - _vp.size).length() > 8:
 		_vp.size = want
 	_tick += 1
-	if touch and _tick % 2 == 0:
+	if touch and _tick % 2 == 0 or _level == 1 and _tick % 3 != 0:
 		_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
 	_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS

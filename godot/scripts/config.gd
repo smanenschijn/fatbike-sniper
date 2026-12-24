@@ -420,6 +420,11 @@ static func BP(pts: Array) -> Array:
 	return pts.map(func(p): return B(p[0], p[1]))
 
 
+## The browser build, or any build pretending to be it: --rendering-method gl_compatibility -- --web
+static func is_web() -> bool:
+	return OS.has_feature("web") or OS.get_cmdline_user_args().has("--web")
+
+
 static func is_touch() -> bool:
 	return OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() and not OS.has_feature("pc") or OS.get_cmdline_user_args().has("--touch")
 

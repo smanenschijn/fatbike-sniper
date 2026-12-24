@@ -174,7 +174,7 @@ func _seat_guests(m: Node3D, def: Dictionary) -> void:
 	var put := {}      # Mesh -> [Transform3D]
 	var seated := {}
 	if def.get("terrace", false):
-		var web := OS.has_feature("web")
+		var web := Config.is_web()
 		for ch in m.find_children("BistroChair_*", "Node3D", true, false):
 			var n := ch as Node3D
 			if n.get_parent() and String(n.get_parent().name).begins_with("BistroChair"):
@@ -223,7 +223,7 @@ func _build_leaves() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
 	mm.mesh = q
-	mm.instance_count = 90 if Config.is_touch() or OS.has_feature("web") else 160
+	mm.instance_count = 90 if Config.is_touch() or Config.is_web() else 160
 	for i in mm.instance_count:
 		mm.set_instance_transform(i, Transform3D())
 		mm.set_instance_custom_data(i, Color(randf(), randf(), randf(), randf()))
