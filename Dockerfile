@@ -20,10 +20,10 @@ RUN set -eux; \
 
 WORKDIR /src
 COPY . .
+# In small steps: a single full import needs about 2 GB of memory.
 RUN scripts/sync-godot-assets.sh \
- && godot --headless --path godot --import \
  && mkdir -p /out/speel \
- && godot --headless --path godot --export-release "Web" /out/speel/index.html \
+ && scripts/web-build.sh /out/speel/index.html \
  && ls -la /out/speel
 
 # The landing page at /, the game at /speel/, plus the soundtrack and a press kit zip for the site.
