@@ -539,10 +539,7 @@ func step(dt: float) -> void:
 	for k in _flash.keys():
 		_flash[k] -= dt
 		if _flash[k] <= 0:
-			_flash.erase(k)
-			for mi in parts[k].meshes:
-				if is_instance_valid(mi):
-					mi.material_overlay = null
+			unflash(k)
 	if state == "intro":
 		_step_intro(dt)
 		_pose(dt)
@@ -712,7 +709,7 @@ func _step_attack(dt: float, speed_mul: float) -> void:
 				_throw = lerpf(0.0, 2.75, minf(1.0, a.t / 0.6))
 				_elbow_l = lerpf(0.0, 1.2, minf(1.0, a.t / 0.6))
 				if a.t >= 0.6:
-					_grab_tyre()
+					Net.both(self, "_grab_tyre")
 					_next_stage("windup")
 					effects.bubble(n.Boss_ElbowL, Vector3(0.5, -2.2, 0), "!", true, windup + 0.35)
 					Sfx.warn()
@@ -993,7 +990,7 @@ func damage(part: String, amount: float, point: Vector3) -> Dictionary:
 		effects.puff(point, Color("ffd27a"), 2, 0.3)
 		return {"result": "armor", "part": part}
 	p.hp = maxf(0.0, p.hp - amount)
-	_flash_part(part)
+	Net.both(self, "flash_part", [part])
 	_flinch = minf(1.0, _flinch + 0.25 + amount * 0.05)
 	effects.puff(point, Color("ffcf8a"), 3, 0.5)
 	if _pain_t <= 0 and randf() < 0.35:
@@ -1004,13 +1001,20 @@ func damage(part: String, amount: float, point: Vector3) -> Dictionary:
 		return {"result": "hit", "part": part}
 	p.alive = false
 	if part == "Head":
-		_start_dying()
+		Net.both(self, "_start_dying")
 		return {"result": "dead", "part": part}
-	_break_bike(part)
+	Net.both(self, "_break_bike", [part])
 	return {"result": "broken", "part": part}
 
 
-func _flash_part(part: String) -> void:
+func unflash(part: String) -> void:
+	_flash.erase(part)
+	for mi in parts[part].meshes:
+		if is_instance_valid(mi):
+			mi.material_overlay = null
+
+
+func flash_part(part: String) -> void:
 	_flash[part] = 0.08
 	for mi in parts[part].meshes:
 		if is_instance_valid(mi) and model.is_ancestor_of(mi):
@@ -1018,6 +1022,7 @@ func _flash_part(part: String) -> void:
 
 
 func _break_bike(part: String) -> void:
+	parts[part].alive = false
 	var center = _part_center(part)
 	for mi in parts[part].meshes:
 		mi.material_overlay = null
@@ -1242,24 +1247,56 @@ func _step_dying(dt: float) -> void:
 		effects.explosion(at)
 		Sfx.explosion(at.distance_to(player_eye) + 6.0)
 	if _die.t >= 2.7 and not _die.collapsed:
-		_die.collapsed = true
-		for mi in parts.Skeleton.meshes:
-			if not is_instance_valid(mi) or not model.is_ancestor_of(mi):
-				continue
-			var aabb: AABB = (mi as MeshInstance3D).get_aabb()
-			var c: Vector3 = mi.global_transform * aabb.get_center()
-			var out = c - model.global_position
-			out.y = 0
-			effects.add_debris(mi, c, out.normalized() * randf_range(2, 6) + Vector3(0, randf_range(4, 9), 0),
-				Vector3(randf_range(-5, 5), randf_range(-5, 5), randf_range(-5, 5)), {"radius": 0.6, "life": 5.5, "bounce": 0.3})
-		var base = model.global_position + Vector3(0, 3, 0)
-		effects.explosion(base)
-		effects.explosion(base + Vector3(0, 3, 0))
-		Sfx.explosion(10.0)
-		effects.add_shake(1.2)
+		Net.both(self, "_collapse")
 	if _die.t >= 3.2:
 		state = "dead"
 		game.boss_defeated()
+
+
+## The bare frame falls apart.
+func _collapse() -> void:
+	_die.collapsed = true
+	for mi in parts.Skeleton.meshes:
+		if not is_instance_valid(mi) or not model.is_ancestor_of(mi):
+			continue
+		var aabb: AABB = (mi as MeshInstance3D).get_aabb()
+		var c: Vector3 = mi.global_transform * aabb.get_center()
+		var out = c - model.global_position
+		out.y = 0
+		effects.add_debris(mi, c, out.normalized() * randf_range(2, 6) + Vector3(0, randf_range(4, 9), 0),
+			Vector3(randf_range(-5, 5), randf_range(-5, 5), randf_range(-5, 5)), {"radius": 0.6, "life": 5.5, "bounce": 0.3})
+	var base = model.global_position + Vector3(0, 3, 0)
+	effects.explosion(base)
+	effects.explosion(base + Vector3(0, 3, 0))
+	Sfx.explosion(10.0)
+	effects.add_shake(1.2)
+
+
+# ------------------------------------------------------------ co-op: a guest's FATBIKETRON follows the host's (Coop)
+
+## The node of a rocket or tyre the host's robot just let go.
+func twin(kind: String) -> Node3D:
+	if kind == "rocket":
+		var node: Node3D = _rocket_tpl.duplicate()
+		node.visible = true
+		node.scale = Vector3.ONE * 1.5
+		add_child(node)
+		return node
+	if _held_tyre == null:
+		_grab_tyre()
+	var t := _held_tyre
+	_held_tyre = null
+	t.reparent(self, true)
+	return t
+
+
+## What a guest animates itself: the flames under the stumps.
+func mirror_step(dt: float) -> void:
+	_t += dt
+	_sputter_cd = 9.0
+	if state == "dying":
+		_die.t += dt
+	_step_hover(dt)
 
 
 # ------------------------------------------------------------ procedural pose

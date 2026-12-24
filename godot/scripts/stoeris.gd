@@ -379,6 +379,7 @@ func skip_intro() -> void:
 
 
 func _roll_shutter(k: float) -> void:
+	Net.tap(self, "_roll_shutter", [k])
 	if _shutter == null or not is_instance_valid(_shutter):
 		return
 	var home: Transform3D = _shutter.get_meta("home")
@@ -413,7 +414,7 @@ func _step_intro(dt: float) -> void:
 				_want = 0.0
 				_face_player = true
 				effects.bubble(root, Vector3(0, 4.6, 0), "WIE SCHIET ER OP MIJN KLANTEN?!", true, 2.4)
-				RiderAnim.react(anim, "ShakeFist")
+				Net.both(self, "play_anim", ["react", "ShakeFist"])
 				Sfx.roar()
 		"shout":
 			if t > 2.0:
@@ -439,8 +440,7 @@ func step(dt: float) -> void:
 	for k in _flash.keys():
 		_flash[k] -= dt
 		if _flash[k] <= 0:
-			_flash.erase(k)
-			_set_overlay(k, null)
+			unflash(k)
 	if state == "intro":
 		_step_intro(dt)
 		_ride(dt)
@@ -469,7 +469,7 @@ func _shout(dt: float) -> void:
 		_shout_t = randf_range(5.5, 8.5)
 		var lines: Array = ORDERS if phase == 1 else (RAGE if phase == 3 and randf() < 0.5 else SHOUTS)
 		effects.bubble(root, Vector3(0, 4.6, 0), lines.pick_random(), false, 2.6)
-		RiderAnim.react(anim, "ShakeFist")
+		Net.both(self, "play_anim", ["react", "ShakeFist"])
 
 
 ## Follow the current path (or loop), lean into the corners, spin the wheels, pedal along.
@@ -564,7 +564,7 @@ func _start_phase1() -> void:
 	_face_player = false
 	effects.bubble(root, Vector3(0, 4.6, 0), "PERSONEEL! PAK HEM!", true, 2.6)
 	effects.popup_screen("SCHAKEL ZIJN PERSONEEL UIT!", "bonus", 0.5, 0.3, 2.4)
-	RiderAnim.react(anim, "ShakeFist")
+	Net.both(self, "play_anim", ["react", "ShakeFist"])
 
 
 func _face_you() -> void:
@@ -594,7 +594,9 @@ func _spawn_staff() -> void:
 	var route: Dictionary = riders._route(entry, exit, attack)
 	var type: String = ["normal", "normal", "normal", "duo", "wheelie"].pick_random()
 	var r: Dictionary = riders._spawn_on(type, route.curve, route.attack_point, settings.speed)
-	riders._paint(r.model, {"Top": "#ff6410", "TopTrim": "#ffffff", "Cap": "#ff6410", "BikeFrame": "#ff6410", "BikeAccent": "#ffffff"})
+	var uniform := {"Top": "#ff6410", "TopTrim": "#ffffff", "Cap": "#ff6410", "BikeFrame": "#ff6410", "BikeAccent": "#ffffff"}
+	riders._paint(r.model, uniform)
+	Net.event(["rider+", r.id, {"paint": uniform}])
 	r.lines = STAFF_SHOUTS
 	r.shout_timer = randf_range(0.5, 2.0)
 	_staff.append(r)
@@ -799,7 +801,7 @@ func _step_rage(dt: float) -> void:
 				_act = {"kind": "throw", "stage": "windup", "t": 0.0}
 				var wu: float = settings.windup + 0.25
 				if not anim.is_empty():
-					RiderAnim.windup(anim, wu)
+					Net.both(self, "play_anim", ["windup", wu])
 				effects.bubble(root, Vector3(0, 4.6, 0), "!", true, wu + 0.2)
 				Sfx.warn()
 		return
@@ -819,7 +821,7 @@ func _step_throw(dt: float) -> void:
 		a.stage = "throw"
 		a.t = 0.0
 		if not anim.is_empty():
-			RiderAnim.throw(anim, true)
+			Net.both(self, "play_anim", ["throw", true])
 		_throw_accu()
 	elif a.stage == "throw" and a.t >= 0.8:
 		_act = {}
@@ -829,6 +831,20 @@ func _step_throw(dt: float) -> void:
 ## A battery from the box on his rack, lobbed at you. Shoot it out of the air.
 func _throw_accu() -> void:
 	var from := body.global_transform * Vector3(0.1, 1.55, -0.25)
+	var n := _accu_node()
+	n.global_position = from
+	var accurate: bool = randf() < settings.accuracy + 0.1
+	var target := player_eye + Vector3(randf_range(-0.15, 0.15), randf_range(-0.1, 0.1), 0)
+	if not accurate:
+		target += Vector3(randf_range(-1, 1), randf_range(0.3, 1.2), 0).normalized() * randf_range(1.8, 2.8)
+	var T := clampf(from.distance_to(target) / 13.0, 1.4, 2.3)
+	var vel := (target - from) / T + Vector3(0, 0.5 * Config.GRAVITY * T, 0)
+	projectiles.append({"kind": "accu", "label": "ACCU GERAAKT!", "node": n, "vel": vel, "age": 0.0, "spin": randf_range(5, 9),
+		"accurate": accurate, "bounced": false})
+	Sfx.whoosh()
+
+
+func _accu_node() -> Node3D:
 	var n := Node3D.new()
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
@@ -842,16 +858,7 @@ func _throw_accu() -> void:
 	mi.material_override = mat
 	n.add_child(mi)
 	add_child(n)
-	n.global_position = from
-	var accurate: bool = randf() < settings.accuracy + 0.1
-	var target := player_eye + Vector3(randf_range(-0.15, 0.15), randf_range(-0.1, 0.1), 0)
-	if not accurate:
-		target += Vector3(randf_range(-1, 1), randf_range(0.3, 1.2), 0).normalized() * randf_range(1.8, 2.8)
-	var T := clampf(from.distance_to(target) / 13.0, 1.4, 2.3)
-	var vel := (target - from) / T + Vector3(0, 0.5 * Config.GRAVITY * T, 0)
-	projectiles.append({"kind": "accu", "label": "ACCU GERAAKT!", "node": n, "vel": vel, "age": 0.0, "spin": randf_range(5, 9),
-		"accurate": accurate, "bounced": false})
-	Sfx.whoosh()
+	return n
 
 
 ## Line up on the far side of the square, rev with the turbo roaring, then come straight for your table.
@@ -1095,12 +1102,12 @@ func damage(part: String, amount: float, point: Vector3) -> Dictionary:
 	if key == "Body":
 		dmg *= (1.6 if part == "Head" else 1.0) * (1.5 if _act.get("kind", "") == "stun" else 1.0)
 	p.hp = maxf(0.0, p.hp - dmg)
-	_flash_part(key)
+	Net.both(self, "flash_part", [key])
 	effects.puff(point, Color("ffcf8a"), 3, 0.5)
 	if _pain_t <= 0 and randf() < 0.4:
 		_pain_t = 2.8
 		effects.bubble(root, Vector3(0, 4.6, 0), PAIN.pick_random(), false, 1.4)
-		RiderAnim.react(anim, "Shock")
+		Net.both(self, "play_anim", ["react", "Shock"])
 	if key == "Body" and _act.get("kind", "") == "charge" and _act.get("stage", "") == "dash":
 		_act.dmg += dmg
 		if _act.dmg >= 4.0 * settings.hp:
@@ -1109,9 +1116,9 @@ func damage(part: String, amount: float, point: Vector3) -> Dictionary:
 		return {"result": "hit", "part": part}
 	p.alive = false
 	if key == "Body":
-		_start_dying()
+		Net.both(self, "_start_dying")
 		return {"result": "dead", "part": part}
-	_break_part(key)
+	Net.both(self, "_break_part", [key])
 	return {"result": "broken", "part": key}
 
 
@@ -1125,12 +1132,18 @@ func _set_overlay(part: String, mat: Material) -> void:
 		(mi as GeometryInstance3D).material_overlay = mat
 
 
-func _flash_part(part: String) -> void:
+func unflash(part: String) -> void:
+	_flash.erase(part)
+	_set_overlay(part, null)
+
+
+func flash_part(part: String) -> void:
 	_flash[part] = 0.08
 	_set_overlay(part, _flash_mat)
 
 
 func _break_part(part: String) -> void:
+	parts[part].alive = false
 	var node: Node3D = _nodes.get(part)
 	var center: Vector3 = node.global_position if node else body.global_position
 	if node:
@@ -1203,6 +1216,38 @@ func _step_dying(dt: float) -> void:
 	if _die.t >= 3.6:
 		state = "dead"
 		game.boss_defeated()
+
+
+# ------------------------------------------------------------ co-op: a guest's La Stoeris follows the host's (Coop)
+
+## The node of something the host's La Stoeris just threw or fired.
+func twin(kind: String) -> Node3D:
+	if kind != "rocket":
+		return _accu_node()
+	var node: Node3D = _rocket_tpl.duplicate()
+	node.visible = true
+	node.scale = Vector3.ONE * 1.3
+	add_child(node)
+	return node
+
+
+func mirror_step(dt: float) -> void:
+	_t += dt
+	if state != "dying" and state != "dead" and not anim.is_empty():
+		RiderAnim.ride(anim, 7.0 / S)
+	_step_turbo(dt)
+
+
+func play_anim(what: String, arg) -> void:
+	if anim.is_empty():
+		return
+	match what:
+		"react":
+			RiderAnim.react(anim, arg)
+		"windup":
+			RiderAnim.windup(anim, arg)
+		"throw":
+			RiderAnim.throw(anim, arg)
 
 
 ## Where he ended up (the finale walks you past him).

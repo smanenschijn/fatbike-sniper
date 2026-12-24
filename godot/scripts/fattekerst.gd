@@ -442,6 +442,11 @@ func _animate(dt: float) -> void:
 	if _jingle <= 0.0 and phase < 3 and bikes_left() > 0:
 		_jingle = 1.9
 		Sfx.play("sleigh", clampf(-2.0 - _pos.distance_to(player_eye) / 8.0, -14.0, -4.0))
+	_exhaust(dt)
+
+
+## The turbine's flames and a trail of stardust.
+func _exhaust(dt: float) -> void:
 	_smoke -= dt
 	if _smoke <= 0.0:
 		_smoke = 0.035
@@ -461,8 +466,7 @@ func step(dt: float) -> void:
 	for k in _flash.keys():
 		_flash[k] -= dt
 		if _flash[k] <= 0:
-			_overlay(k, null)
-			_flash.erase(k)
+			unflash(k)
 	_pain_t -= dt
 	_tip_t -= dt
 	_update_projectiles(dt)
@@ -601,6 +605,7 @@ func _update_projectiles(dt: float) -> void:
 
 
 func _confetti(at: Vector3) -> void:
+	Net.tap(self, "_confetti", [at])
 	for i in 14:
 		effects._spawn("puff", [Color("ffcf3a"), Color("e0262b"), Color("2fbf6b"), Color("ffffff"), Color("4a90ff")].pick_random(), randf_range(0.08, 0.16), at + Vector3(0, 0.4, 0),
 			Vector3(randf_range(-5, 5), randf_range(3, 9), randf_range(-5, 5)), randf_range(0.9, 1.7), 0.8, 6.0, 0.97)
@@ -812,8 +817,7 @@ func damage(part: String, amount: float, point: Vector3) -> Dictionary:
 		return {"result": "armor", "part": part}
 	var dmg := amount * (1.6 if part == "Head" else 1.0) * (1.5 if key == "Body" and _act.get("kind", "") == "stun" else 1.0)
 	p.hp = maxf(0.0, p.hp - dmg)
-	_flash[key] = 0.08
-	_overlay(key, _flash_mat)
+	Net.both(self, "flash_part", [key])
 	effects.puff(point, Color("f4f9ff"), 3, 0.5)
 	if _pain_t <= 0.0 and key == "Body":
 		_pain_t = 2.4
@@ -830,10 +834,42 @@ func damage(part: String, amount: float, point: Vector3) -> Dictionary:
 		return {"result": "hit", "part": part}
 	p.alive = false
 	if key == "Body":
-		_start_dying()
+		Net.both(self, "_start_dying")
+		game.boss_defeated()
 		return {"result": "dead", "part": part}
-	_break(key)
+	Net.both(self, "_break", [key])
 	return {"result": "broken", "part": key}
+
+
+func flash_part(part: String) -> void:
+	_flash[part] = 0.08
+	_overlay(part, _flash_mat)
+
+
+func unflash(part: String) -> void:
+	_flash.erase(part)
+	_overlay(part, null)
+
+
+# ------------------------------------------------------------ co-op: a guest's Fatte Kerst follows the host's (Coop)
+
+## The node of a present the host's Fatte Kerst just threw.
+func twin(_kind: String) -> Node3D:
+	var n := (_gifts.pick_random() as Node3D).duplicate() as Node3D
+	add_child(n)
+	n.visible = true
+	n.scale = Vector3.ONE * 1.35
+	return n
+
+
+func mirror_step(dt: float) -> void:
+	_t += dt
+	if _fill and root:
+		_fill.visible = root.visible
+		_fill.global_position = root.global_position + (player_eye - root.global_position).normalized() * 6.5 + Vector3(0, 1.0, 0)
+	if root and root.visible and state != "dying":
+		_vel = root.global_basis.x.normalized() * 12.0
+		_exhaust(dt)
 
 
 func _overlay(part: String, mat: Material) -> void:
@@ -850,6 +886,7 @@ func _overlay(part: String, mat: Material) -> void:
 
 
 func _break(part: String) -> void:
+	parts[part].alive = false
 	_overlay(part, null)
 	_flash.erase(part)
 	var spin := Vector3(randf_range(-4, 4), randf_range(-5, 5), randf_range(-6, 6))
@@ -892,7 +929,11 @@ func _start_dying() -> void:
 	Sfx.play("hoho", 3.0, 0.7)
 	effects.bubble(root, Vector3(0, 4.4, 0), "HET IJS... HOUDT HET... NIET!", true, 2.4)
 	_spin = 8.0
-	game.boss_defeated()
+
+
+## Head above water, going round in the hole.
+func _head_afloat() -> void:
+	(_n.Santa_Head as Node3D).reparent(self, true)
 
 
 func _step_dying(dt: float) -> void:
@@ -912,8 +953,7 @@ func _step_dying(dt: float) -> void:
 		Sfx.play("plons", 3.0, 0.7)
 		for i in 4:
 			effects.splash(p + Vector3(randf_range(-2, 2), 0, randf_range(-2, 2)))
-		var head: Node3D = _n.Santa_Head
-		head.reparent(self, true)   # head above water, going round in the hole
+		Net.both(self, "_head_afloat")
 	_die.next -= dt
 	if _die.next <= 0.0 and t < 3.5:
 		_die.next = 0.35

@@ -60,6 +60,12 @@ func _make_bus(bus_name: String, volume_db: float) -> int:
 
 
 func play(n: String, volume_db := 0.0, pitch := 1.0) -> void:
+	Net.tap(self, "play", [n, volume_db, pitch])
+	_play(n, volume_db, pitch)
+
+
+## Your own gun, hands and buttons: the other players in a co-op round don't hear these.
+func _play(n: String, volume_db := 0.0, pitch := 1.0) -> void:
 	if not _streams.has(n):
 		return
 	var p := _pool[_next]
@@ -72,18 +78,18 @@ func play(n: String, volume_db := 0.0, pitch := 1.0) -> void:
 
 # ------------------------------------------------------------ named helpers (mirror src/audio.js)
 
-func shot(kind: String) -> void: play(kind, -5.0 if kind == "ijsmachine" else 0.0, randf_range(0.9, 1.15) if kind == "ijsmachine" else 1.0)
+func shot(kind: String, quieter := 0.0) -> void: _play(kind, -quieter + -5.0 if kind == "ijsmachine" else -quieter, randf_range(0.9, 1.15) if kind == "ijsmachine" else 1.0)
 func splat(dist := 10.0) -> void: play("splat", clampf(-3.0 - dist / 10.0, -12.0, -3.0), randf_range(0.85, 1.2))
 func explosion(dist := 10.0) -> void: play("explosion", clampf(-dist / 8.0, -10.0, 2.0))
-func hit(head := false) -> void: play("hit_head" if head else "hit")
+func hit(head := false) -> void: _play("hit_head" if head else "hit")
 func knock_off() -> void: play("knock_off", -2.0)
 func bell(pan := 0.0) -> void: play("bell", -6.0)
 func whoosh() -> void: play("whoosh")
 func clank() -> void: play("clank")
-func hurt() -> void: play("hurt")
-func click() -> void: play("click")
-func reload() -> void: play("reload")
-func empty() -> void: play("empty")
+func hurt() -> void: _play("hurt")
+func click() -> void: _play("click")
+func reload() -> void: _play("reload")
+func empty() -> void: _play("empty")
 func cheer() -> void: play("cheer")
 func tick() -> void: play("tick")
 func go() -> void: play("go")
@@ -115,6 +121,7 @@ func start_music() -> void:
 
 ## Title screen: the song "from inside the café". In game: full.
 func set_intensity(level: String) -> void:
+	Net.tap(self, "set_intensity", [level])
 	var muffled := level == "title"
 	AudioServer.set_bus_effect_enabled(_music_bus, 0, muffled)
 	(AudioServer.get_bus_effect(_music_bus, 0) as AudioEffectLowPassFilter).cutoff_hz = 1400.0
@@ -122,6 +129,7 @@ func set_intensity(level: String) -> void:
 
 ## Bullet time: slowed + reverb on the music, muffled effects.
 func set_slow(on: bool) -> void:
+	Net.tap(self, "set_slow", [on])
 	music.pitch_scale = 0.62 if on else _music_pitch
 	AudioServer.set_bus_effect_enabled(_music_bus, 1, on)
 	AudioServer.set_bus_effect_enabled(_music_bus, 0, on)
@@ -132,6 +140,7 @@ func set_slow(on: bool) -> void:
 
 ## Fade the soundtrack out (and stop it), e.g. before the boss arrives.
 func fade_music_out(secs := 1.5) -> void:
+	Net.tap(self, "fade_music_out", [secs])
 	if _music_tween:
 		_music_tween.kill()
 	_music_tween = create_tween()
@@ -141,6 +150,7 @@ func fade_music_out(secs := 1.5) -> void:
 
 ## Restart the soundtrack. The boss fight plays it a little lower and slower.
 func restart_music(boss := false) -> void:
+	Net.tap(self, "restart_music", [boss])
 	if _music_tween:
 		_music_tween.kill()
 	_music_pitch = 0.9 if boss else 1.0

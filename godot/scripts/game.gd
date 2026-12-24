@@ -38,6 +38,8 @@ var winter: Winter   # the frozen canal: holes, bowling, snowmen
 var _round_id := 0
 var _tip_t := 0.0
 var boss_on := true
+var coop: Coop            # playing together (Net): snapshots, mates at the other tables
+var actor := 0           # co-op: the player whose shot is being scored (0 = you)
 var _show := {}   # fireworks show: {t, next, launched}
 # adventure mode: square1 -> walk_out -> route -> walk_in -> square2 (FATBIKETRON) -> (leg 2: the same walk phases)
 # -> square3 -> (leg 3) -> square4, the Oude Markt (La Stoeris, then the party)
@@ -63,7 +65,10 @@ func setup(w: World, r: Riders, wp: Weapons, fx: Effects, h: Hud, cam: Camera3D)
 	weapons.fire_hitscan.connect(fire_hitscan)
 	weapons.fire_projectile.connect(fire_projectile)
 	weapons.eject_shell.connect(_eject_shell)
-	weapons.empty_mag.connect(func(): hud.message("LEEG!", 0.5))
+	weapons.empty_mag.connect(func():
+		Net.quiet += 1   # your own problem
+		hud.message("LEEG!", 0.5)
+		Net.quiet -= 1)
 	riders.player_hit.connect(on_player_hit)
 	for n in [_stone(), _ice_scoop(Weapons.ICE_FLAVOURS[0]), _tracer_line(Vector3.ZERO, Vector3.FORWARD), riders._safety_flag()]:
 		effects.warm(n)   # materials of their own: compile them before the first shot
@@ -88,8 +93,11 @@ func setup(w: World, r: Riders, wp: Weapons, fx: Effects, h: Hud, cam: Camera3D)
 	for b in bosses.values():
 		world.add_child(b)
 		b.setup(self, riders, effects, world.eye)
-		b.player_hit.connect(on_player_hit)
+		b.player_hit.connect(on_boss_hit)
 	boss = bosses.fatbiketron
+	coop = Coop.new()
+	world.add_child(coop)
+	coop.setup(self)
 	var rocket: Node3D = bosses.stoeris._rocket_tpl.duplicate()
 	rocket.visible = true
 	effects.warm(rocket)   # web: compile La Stoeris' rocket before the first salvo
@@ -98,6 +106,7 @@ func setup(w: World, r: Riders, wp: Weapons, fx: Effects, h: Hud, cam: Camera3D)
 ## The boss of the square in Config.MAP ("boss": "stoeris" on the Oude Markt, FATBIKETRON everywhere else).
 func _pick_boss() -> void:
 	boss = bosses.get(Config.MAP.get("boss", "fatbiketron"), bosses.fatbiketron)
+	Net.objects["boss"] = boss
 
 
 func reset(p_round_time: float, p_level: String, p_boss := true, p_adventure := false) -> void:
@@ -128,6 +137,7 @@ func reset(p_round_time: float, p_level: String, p_boss := true, p_adventure := 
 			world.show_model(id, false)
 	elif world.is_adventure():
 		world.load_map()
+	world.take_seat(coop.my_seat())
 	world.hold_ijsje(null)
 	hud.fade(0.0, 0.01)
 	_set_player(world.seat, Vector3.ZERO, Vector3.FORWARD)
@@ -138,8 +148,9 @@ func reset(p_round_time: float, p_level: String, p_boss := true, p_adventure := 
 	riders.peaceful = level.get("chill", false)
 	weapons.infinite = level.get("chill", false)
 	riders.settings = {"accuracy": level.accuracy, "windup": level.windup}
+	var more := 1.0 + 0.6 * (coop.party.size() - 1) if coop.playing() else 1.0   # co-op: a tougher boss
 	for b in bosses.values():
-		b.settings = {"accuracy": level.accuracy, "windup": level.windup, "hp": level.boss_hp, "speed": level.speed,
+		b.settings = {"accuracy": level.accuracy, "windup": level.windup, "hp": level.boss_hp * more, "speed": level.speed,
 			"peaceful": level.get("chill", false)}
 		b.reset()
 	_pick_boss()
@@ -173,6 +184,8 @@ func reset(p_round_time: float, p_level: String, p_boss := true, p_adventure := 
 	hud.set_hearts(hearts, max_hearts)
 	hud.set_score(0)
 	hud.set_time(time)
+	actor = 0
+	coop.begin()
 
 
 func elapsed() -> float:
@@ -200,11 +213,14 @@ func fill_meter(x: float) -> void:
 	bt.meter = minf(1.0, was + x * level.bt_fill)
 	if was < 1.0 and bt.meter >= 1.0:
 		Sfx.ready_sound()
-		effects.popup_screen("BULLET TIME KLAAR!" if Config.is_touch() else "BULLET TIME KLAAR! [B]", "bonus", 0.5, 0.78, 1.6)
+		effects.popup_screen("BULLET TIME KLAAR!" if Config.is_touch() or Net.live else "BULLET TIME KLAAR! [B]", "bonus", 0.5, 0.78, 1.6)
 
 
 func start_bullet_time() -> void:
 	if bt.active or bt.meter < 1.0 or state != "playing":
+		return
+	if Net.is_guest():
+		Net.claim(["bt"])
 		return
 	bt.active = true
 	bt.t = Config.BULLET_TIME.duration
@@ -228,6 +244,7 @@ func _end_bullet_time(silent := false) -> void:
 
 func fire_hitscan(w: Dictionary, origin: Vector3, dirs: Array, muzzle) -> void:
 	stats.shots += 1
+	var ends := []
 	var per_rider = {}
 	var boss_hits = {}
 	var any_hit = false
@@ -288,8 +305,11 @@ func fire_hitscan(w: Dictionary, origin: Vector3, dirs: Array, muzzle) -> void:
 			end_pt = origin + dir * limit
 		if first_end == null:
 			first_end = end_pt
+		ends.append(end_pt)
 		if hits.is_empty() and not wh.is_empty():
+			Net.quiet += 1   # the others see your shots land by themselves (Coop.shot)
 			effects.puff(wh.position, Color("d8cbb5"), 1 if w.pellets > 1 else 4, 0.25 if w.pellets > 1 else 0.5)
+			Net.quiet -= 1
 			market.shot(wh.collider, wh.position, dir)
 			if _street_hit(street.shot(wh.position)):
 				any_hit = true
@@ -299,6 +319,7 @@ func fire_hitscan(w: Dictionary, origin: Vector3, dirs: Array, muzzle) -> void:
 		effects.muzzle_flash(muzzle, 0.7 if w.key == "shotgun" else 0.55)
 		if w.key == "sniper" and first_end != null:
 			_tracer(muzzle, first_end)
+	coop.tell_shot(w.key, ends if not ends.is_empty() else ([first_end] if first_end != null else []))
 	for part in boss_hits:
 		var be: Dictionary = boss_hits[part]
 		var dmg: float = minf(be.dmg, 4.0) * (1.5 if part == "Head" and w.key == "sniper" else 1.0)
@@ -317,7 +338,7 @@ func fire_hitscan(w: Dictionary, origin: Vector3, dirs: Array, muzzle) -> void:
 
 ## Worth a show: a far headshot, or several riders with one bullet.
 func _wants_bullet_cam(w: Dictionary, per_rider: Dictionary, origin: Vector3) -> bool:
-	if w.key != "sniper" or per_rider.is_empty() or state != "playing" or bt.active or rail != null:
+	if Net.live or w.key != "sniper" or per_rider.is_empty() or state != "playing" or bt.active or rail != null:
 		return false
 	var es: Array = per_rider.values()
 	var far: float = es.map(func(e): return origin.distance_to(e.point)).max()
@@ -334,13 +355,23 @@ func step_bullet_cam(dt: float, real: float, inp) -> void:
 
 
 func _apply_hits(w: Dictionary, per_rider: Dictionary, any_hit: bool) -> void:
+	if Net.is_guest():
+		var hits := []
+		for id in per_rider:
+			var e: Dictionary = per_rider[id]
+			_mark(e.head, true)
+			hits.append([id, e.dmg, e.head, e.point, e.dir])
+		if not hits.is_empty():
+			Net.claim(["hits", w.key, hits])
+		elif not any_hit:
+			Net.claim(["miss"])
+		return
 	var kills = []
 	for id in per_rider:
 		var e: Dictionary = per_rider[id]
 		var r: Dictionary = e.rider
 		any_hit = true
-		hud.hit(e.head)
-		Sfx.hit(e.head)
+		_mark(e.head, true)
 		var power = 9.0 if w.key == "shotgun" else (8.0 if w.key == "sniper" else 5.0)
 		if riders.damage(r, e.dmg, e.dir, power):
 			kills.append({"rider": r, "head": e.head, "point": e.point})
@@ -353,6 +384,12 @@ func _apply_hits(w: Dictionary, per_rider: Dictionary, any_hit: bool) -> void:
 
 func fire_projectile(w: Dictionary, muzzle: Vector3, origin: Vector3, fwd: Vector3) -> void:
 	stats.shots += 1
+	Net.quiet += 1
+	_launch(w, muzzle, origin, fwd)
+	Net.quiet -= 1
+
+
+func _launch(w: Dictionary, muzzle: Vector3, origin: Vector3, fwd: Vector3) -> void:
 	var wh = world.raycast(origin, fwd, 250.0)
 	var rh = riders.raycast(origin, fwd, wh.distance if not wh.is_empty() else 250.0)
 	var aim_dist: float = rh[0].t if not rh.is_empty() else (wh.distance if not wh.is_empty() else 120.0)
@@ -372,28 +409,30 @@ func fire_projectile(w: Dictionary, muzzle: Vector3, origin: Vector3, fwd: Vecto
 		dir = Weapons._jitter(dir, w.spread)
 	var T = aim.distance_to(muzzle) / p.speed
 	var vel = dir * p.speed + Vector3(0, 0.5 * p.gravity * T, 0)
-	var node: Node3D
+	var flavour: String = Weapons.ICE_FLAVOURS.pick_random()
+	coop.tell_throw(w.key, vel, flavour)
+	var node := _projectile_node(w, flavour)
 	if w.key == "bazooka":
-		node = Node3D.new()
+		effects.puff(muzzle - fwd * 1.2, Color("cccccc"), 6, 0.8)
+		effects.flash_light(muzzle, Color("ffaa55"), 5.0, 0.1)
+	world.add_child(node)
+	node.global_position = muzzle
+	projectiles.append({"node": node, "vel": vel, "w": w, "age": 0.0, "trail": 0.0, "hit_any": false, "flavour": flavour})
+
+
+## A rocket, a scoop of ice cream or a stone, on its way.
+func _projectile_node(w: Dictionary, flavour: String) -> Node3D:
+	if w.projectile.has("ice"):
+		return _ice_scoop(flavour)
+	if w.key == "bazooka":
+		var node := Node3D.new()
 		var rocket: Node3D = w.parts.rocket.duplicate()
 		rocket.visible = true
 		rocket.transform = Transform3D.IDENTITY
 		rocket.position = Vector3(-0.78, 0, 0)
 		node.add_child(rocket)
-		effects.puff(muzzle - fwd * 1.2, Color("cccccc"), 6, 0.8)
-		effects.flash_light(muzzle, Color("ffaa55"), 5.0, 0.1)
-	elif p.has("ice"):
-		var flavour: String = Weapons.ICE_FLAVOURS.pick_random()
-		node = _ice_scoop(flavour)
-		world.add_child(node)
-		node.global_position = muzzle
-		projectiles.append({"node": node, "vel": vel, "w": w, "age": 0.0, "trail": 0.0, "hit_any": false, "flavour": flavour})
-		return
-	else:
-		node = _stone()
-	world.add_child(node)
-	node.global_position = muzzle
-	projectiles.append({"node": node, "vel": vel, "w": w, "age": 0.0, "trail": 0.0, "hit_any": false})
+		return node
+	return _stone()
 
 
 ## A catapult stone.
@@ -494,12 +533,16 @@ func _update_projectiles(dt: float) -> void:
 				_explode(h.point, p)
 			else:
 				p.hit_any = true
-				hud.hit(h.part == "head")
-				Sfx.hit(h.part == "head")
+				_mark(h.part == "head", true)
 				if d.has("ice"):
 					_ice_splat(p, h.point, true)
+				if Net.is_guest():
+					Net.claim(["ice", h.rider.id, h.part == "head", h.point, dir, p.flavour] if d.has("ice")
+						else ["hits", p.w.key, [[h.rider.id, d.damage, h.part == "head", h.point, dir]]])
+					p.claimed = true
+				elif d.has("ice"):
 					riders.freeze(h.rider, h.point, Color(p.flavour), _ice_scoop(p.flavour))
-				if riders.damage(h.rider, d.damage, dir, 6.0, not d.has("ice")):
+				if not Net.is_guest() and riders.damage(h.rider, d.damage, dir, 6.0, not d.has("ice")):
 					_score_kills([{"rider": h.rider, "head": h.part == "head", "point": h.point}])
 			done = true
 		elif not wh.is_empty() or next.y < 0 or p.age > 4.0:
@@ -515,7 +558,9 @@ func _update_projectiles(dt: float) -> void:
 			elif d.has("ice"):
 				_ice_splat(p, at, false)
 			else:
+				Net.quiet += 1
 				effects.puff(at, Color("b9a98f"), 3, 0.3)
+				Net.quiet -= 1
 			done = true
 		if done:
 			node.queue_free()
@@ -527,14 +572,21 @@ func _update_projectiles(dt: float) -> void:
 
 
 func _ice_splat(p: Dictionary, at: Vector3, hit: bool) -> void:
+	Net.quiet += 1   # the others see your scoops land by themselves (Coop)
 	effects.splat(at, Color(p.flavour), hit)
 	if hit or randf() < 0.3:
 		Sfx.splat(at.distance_to(camera.global_position))
+	Net.quiet -= 1
 
 
 func _explode(point: Vector3, p: Dictionary) -> void:
+	Net.skip = actor   # the shooter already saw it
 	effects.explosion(point)
 	Sfx.explosion(point.distance_to(camera.global_position))
+	Net.skip = 0
+	if Net.is_guest():
+		Net.claim(["boom", point])
+		return
 	var R: float = p.w.projectile.explode
 	market.bump(point, R, 9.0)
 	winter.crack(point)
@@ -561,12 +613,16 @@ func _explode(point: Vector3, p: Dictionary) -> void:
 	for part in boss.parts_in_radius(point, R):
 		boss_hit = _boss_hit(part, 7.0, point) or boss_hit
 	if not kills.is_empty():
-		hud.hit(false)
+		_mark()
 		_score_kills(kills)
 	_after_shot(not kills.is_empty() or boss_hit)
 
 
 func _after_shot(hit: bool) -> void:
+	if Net.is_guest():
+		if not hit:
+			Net.claim(["miss"])
+		return
 	if hit:
 		stats.hits += 1
 	elif state == "playing" and randf() < level.retaliate:
@@ -577,13 +633,16 @@ func _after_shot(hit: bool) -> void:
 func _street_hit(h: Dictionary) -> bool:
 	if h.is_empty():
 		return false
+	if h.has("claimed"):   # co-op guest: the host has the last word
+		_mark()
+		return true
 	var n := pts(h.pts)
 	_add_score(n, h.at, "%s +%d" % [h.label, n], "bonus")
 	if h.has("big"):
 		effects.popup_screen(h.big, "big", 0.5, 0.3, 1.5)
 	if h.has("meter"):
 		fill_meter(1.0)
-	hud.hit(false)
+	_mark()
 	return true
 
 
@@ -591,6 +650,9 @@ func _street_hit(h: Dictionary) -> bool:
 func _snowman(b: Dictionary) -> bool:
 	if b.is_empty():
 		return false
+	if b.has("claimed"):
+		_mark()
+		return true
 	var n := pts(Config.SCORE.snowman)
 	stats.snowmen = stats.get("snowmen", 0) + 1
 	_add_score(n, b.at, "%s +%d" % [b.line, n], "bonus")
@@ -626,7 +688,13 @@ func _score_rules(entries: Array) -> void:
 
 func _produce_shot(f: Dictionary) -> void:
 	var at: Vector3 = (f.node as Node3D).global_position
+	Net.quiet += 1   # everybody has their own fruit in the air
 	var res: Array = market.pop(f)
+	Net.quiet -= 1
+	if Net.is_guest():
+		_mark()
+		Net.claim(["pr", at, f.kind])
+		return
 	var n := pts(res[0])
 	_add_score(n, at, "%s +%d" % [res[1], n], "bonus")
 
@@ -634,17 +702,39 @@ func _produce_shot(f: Dictionary) -> void:
 func _knife_shot(k: Dictionary) -> void:
 	var pos: Vector3 = (k.mesh as Node3D).global_position
 	riders.destroy_knife(k)
+	if Net.is_guest():
+		_mark()
+		Sfx.clank()
+		Net.claim(["kn", k.id, pos])
+		return
 	stats.knives += 1
 	fill_meter(Config.BULLET_TIME.fill_knife)
 	var kp = pts(Config.SCORE.knife)
 	_add_score(kp, pos, "MES GERAAKT! +%d" % kp, "bonus")
 	Sfx.clank()
-	hud.hit(false)
+	_mark()
+
+
+## A hit marker for whoever fired (co-op: a guest puts up their own before the host counts it).
+func _mark(head := false, sound := false) -> void:
+	if actor != 0:
+		return
+	hud.hit(head)
+	if sound:
+		Sfx.hit(head)
 
 
 # ------------------------------------------------------------ boss
 
 func _boss_proj_shot(p: Dictionary) -> void:
+	if Net.is_guest():
+		if not p.has("claimed"):
+			p.claimed = true
+			_mark()
+			Net.claim(["bp", p.pid])
+		return
+	Net.event(["bp-", p.get("pid", 0), true])
+	p.told = true
 	var rocket: bool = p.kind == "rocket"
 	var label: String = p.get("label", "RAKET NEERGESCHOTEN!" if rocket else "BAND GERAAKT!")
 	var pos = boss.destroy_projectile(p)
@@ -652,29 +742,31 @@ func _boss_proj_shot(p: Dictionary) -> void:
 	fill_meter(Config.BULLET_TIME.fill_knife)
 	var kp = pts(Config.SCORE.rocket if rocket else Config.SCORE.knife)
 	_add_score(kp, pos, label + " +%d" % kp, "bonus")
-	hud.hit(false)
+	_mark()
 
 
 ## Damage one boss part; returns true when it counted as a hit.
 func _boss_hit(part: String, dmg: float, point: Vector3) -> bool:
+	if Net.is_guest():
+		_mark(part == "Head", true)
+		Net.claim(["bh", part, dmg, point])
+		return true
 	var res: Dictionary = boss.damage(part, dmg, point)
 	match res.result:
 		"hit":
-			hud.hit(part == "Head")
-			Sfx.hit(part == "Head")
+			_mark(part == "Head", true)
 			_add_score(pts(Config.SCORE.boss_hit * dmg), point)
 			fill_meter(0.02 * dmg)
 			return true
 		"armor":
-			hud.hit(false)
+			_mark()
 			Sfx.clank()
 			return false
 		"broken", "dead":
 			var head = res.result == "dead"
 			var p = pts((Config.SCORE.boss_head if head else Config.SCORE.boss_part) * (Config.BULLET_TIME.bonus if bt.active else 1.0))
 			stats.boss_parts += 1
-			hud.hit(true)
-			Sfx.hit(true)
+			_mark(true, true)
 			Sfx.cheer()
 			fill_meter(0.35)
 			_add_score(p, point, "+%d" % p, "bonus")
@@ -709,12 +801,14 @@ func start_fireworks() -> void:
 
 func _step_fireworks(dt: float, inp) -> void:
 	_show.t += dt
-	riders.step(dt, NO_SPAWN, elapsed())
+	_step_riders(dt)
 	weapons.step(dt, inp)
 	_update_projectiles(dt)
 	# look up at the sky above the square
 	inp.yaw = lerp_angle(inp.yaw, 0.0, minf(1.0, dt * 1.5))
 	inp.pitch = lerpf(inp.pitch, 0.32, minf(1.0, dt * 1.5))
+	if Net.is_guest():   # the host lights them
+		return
 	if _show.t >= _show.next and _show.t < SHOW_LENGTH - 1.8:
 		_show.next += randf_range(0.25, 0.6)
 		var from = Vector3(world.seat.x + randf_range(-16, 16), 2.0, world.seat.z + randf_range(-41.5, -27.5))
@@ -732,7 +826,7 @@ func start_boss() -> void:
 	stats.boss_parts_total = 4 if boss is LaStoeris else 6
 	stats.boss_win = false
 	stats.boss_parts = 0
-	boss.player_eye = world.eye
+	boss.player_eye = world.home_seat
 	state = "boss_intro"
 	time = 0.0
 	hud.set_time(0)
@@ -746,38 +840,68 @@ func start_boss() -> void:
 	weapons.root.visible = false
 	world.fold_parasol(true)
 	boss.start_intro()
+	coop.watch_boss()
 
 
 func _step_boss_intro(dt: float, inp) -> void:
-	riders.step(dt, NO_SPAWN, elapsed())
-	boss.step(dt)
+	_step_riders(dt)
+	_step_boss(dt)
 	var d: Vector3 = (boss.cam_focus - camera.global_position).normalized()
 	inp.yaw = lerp_angle(inp.yaw, atan2(-d.x, -d.z), minf(1.0, dt * 2.2))
 	inp.pitch = lerpf(inp.pitch, asin(d.y), minf(1.0, dt * 2.2))
 	inp.zoom_toggle = false
 	weapons.root.visible = false
 	if inp.fire_pressed or inp.keys_pressed.has(KEY_SPACE) or inp.keys_pressed.has(KEY_ENTER):
-		boss.skip_intro()
+		if Net.is_guest():
+			Net.claim(["skip"])
+		else:
+			skip_boss_intro()
 	hud.set_score(score)
+
+
+func skip_boss_intro() -> void:
+	if boss.state == "intro" and boss._intro.stage != "card":
+		Net.both(boss, "skip_intro")
+
+
+## Everybody rides on: the riders already out there, no new ones.
+func _step_riders(dt: float) -> void:
+	if Net.is_guest():
+		riders.mirror_step(dt)
+	else:
+		riders.step(dt, NO_SPAWN, elapsed())
+
+
+func _step_boss(dt: float) -> void:
+	if Net.is_guest():
+		coop.step_boss(dt)
+	else:
+		coop.aim_boss(dt)
+		boss.step(dt)
 
 
 ## Called by the boss when its name card appears.
 func boss_card() -> void:
+	Net.tap(self, "boss_card")
 	var c: Array = boss.card()
 	hud.boss_card(c[0], c[1])
 
 
 ## Called by the boss when the intro is over.
 func boss_fight_start() -> void:
+	Net.tap(self, "boss_fight_start")
+	Net.quiet += 1
+	_boss_fight_start()
+	Net.quiet -= 1
+
+
+func _boss_fight_start() -> void:
 	state = "boss"
 	hud.set_cinematic(false)
 	hud.show_boss(true, boss.card()[0])
 	Sfx.restart_music(true)
 	Sfx.go()
-	var healed = hearts < max_hearts
-	if healed:
-		hearts += 1
-		hud.set_hearts(hearts, max_hearts)
+	var healed := _heal()
 	world.reset_ijsje()
 	weapons.add_rockets(3)
 	hud.message("VERSLA HEM!", 1.2)
@@ -790,7 +914,7 @@ func boss_defeated() -> void:
 		return
 	state = "boss_won"
 	stats.boss_win = true
-	var bonus = pts(Config.SCORE.boss_win + Config.SCORE.boss_heart * hearts)
+	var bonus = pts(Config.SCORE.boss_win + Config.SCORE.boss_heart * (coop.hearts_left() if Net.live else hearts))
 	score += bonus
 	hud.show_boss(false)
 	effects.popup_screen(boss.defeat_text(), "big", 0.5, 0.3, 2.6)
@@ -798,7 +922,7 @@ func boss_defeated() -> void:
 	Sfx.cheer()
 	var id = _round_id
 	if boss is LaStoeris:
-		get_tree().create_timer(4.0).timeout.connect(func(): if id == _round_id and state == "boss_won": start_finale())
+		get_tree().create_timer(4.0).timeout.connect(func(): if id == _round_id and state == "boss_won": Net.both(self, "start_finale"))
 	elif adventure and phase == "square2":
 		get_tree().create_timer(2.8).timeout.connect(func(): if id == _round_id and state == "boss_won": _after_boss_walk())
 	else:
@@ -835,6 +959,7 @@ func start_finale() -> void:
 	weapons.root.visible = false
 	world.fold_parasol(true)
 	world.hold_ijsje(camera)
+	coop.hide_mates()
 	Sfx.restart_music(false)
 	Sfx.set_intensity("title")
 	var o := Config.OFFSET
@@ -851,9 +976,11 @@ func start_finale() -> void:
 
 
 func _step_finale(dt: float, inp) -> void:
-	riders.step(dt, NO_SPAWN, elapsed())
-	boss.step(dt)
+	_step_riders(dt)
+	_step_boss(dt)
+	Net.quiet += 1   # co-op: everybody walks through their own party
 	var over := finale.step(dt)
+	Net.quiet -= 1
 	if finale.rail:
 		_set_player(finale.rail.eye, finale.rail.vel, finale.rail.forward())
 		view_yaw = finale.rail.view_yaw
@@ -864,6 +991,8 @@ func _step_finale(dt: float, inp) -> void:
 	inp.zoom_toggle = false
 	weapons.root.visible = false
 	hud.set_score(score)
+	if Net.is_guest():   # the host calls it a night
+		return
 	if over or (finale.t > 3.0 and (inp.fire_pressed or inp.keys_pressed.has(KEY_SPACE) or inp.keys_pressed.has(KEY_ENTER))):
 		end_round("ENSCHEDE BEVRIJD!")
 
@@ -905,6 +1034,7 @@ func _tracer_line(from: Vector3, to: Vector3) -> MeshInstance3D:
 
 func _add_score(n: int, pos: Vector3, text := "", cls := "") -> void:
 	score = maxi(0, score + n)
+	coop.credit(actor, n)
 	if text != "":
 		effects.popup_world(pos + Vector3(0, 0.6, 0), text, cls, 1.1)
 
@@ -939,6 +1069,7 @@ func _score_kills(kills: Array) -> void:
 	if bodies >= 2:
 		var bonus = pts(Config.SCORE.multi * (bodies - 1))
 		score += bonus
+		coop.credit(actor, bonus)
 		stats.best_multi = maxi(stats.best_multi, bodies)
 		effects.popup_screen("%s +%d" % [MULTI_NAMES[mini(bodies, 5)], bonus], "big", 0.5, 0.3, 1.3)
 		Sfx.cheer()
@@ -948,6 +1079,9 @@ func on_player_hit(knife_vel: Vector3, reason := "NEERGESTOKEN!") -> void:
 	if state != "playing" and state != "boss":
 		return
 	if level.get("chill", false):   # can't be hit: nothing to lose
+		return
+	if Net.live:
+		coop.hurt(Net.me, knife_vel, reason)
 		return
 	hearts -= 1
 	hud.set_hearts(hearts, max_hearts)
@@ -960,6 +1094,26 @@ func on_player_hit(knife_vel: Vector3, reason := "NEERGESTOKEN!") -> void:
 		world.knock_over_ijsje(Vector3(knife_vel.x, 0, knife_vel.z).normalized())
 	if hearts <= 0:
 		end_round(reason)
+
+
+## The boss got somebody: you, or in co-op whoever he was after.
+func on_boss_hit(vel: Vector3, reason: String) -> void:
+	if Net.live:
+		if state == "boss" and not level.get("chill", false):
+			coop.hurt(coop.boss_after, vel, reason)
+	else:
+		on_player_hit(vel, reason)
+
+
+## A heart back (co-op: for everybody). True when you could use it.
+func _heal() -> bool:
+	if Net.live:
+		return coop.heal()
+	if hearts >= max_hearts:
+		return false
+	hearts += 1
+	hud.set_hearts(hearts, max_hearts)
+	return true
 
 
 # ------------------------------------------------------------ loop
@@ -976,7 +1130,13 @@ func step(dt: float, inp) -> void:
 		if t.age > 0.18:
 			t.node.queue_free()
 			tracers.remove_at(i)
+	if coop.waiting:   # co-op: somebody is still loading the square
+		if last_count == 99:
+			last_count = 98
+			hud.message("WACHTEN OP JE MAATJES...", 30.0)
+		return
 	if state == "countdown":
+		Net.quiet += 1   # everybody counts for themselves
 		countdown -= dt
 		var c = ceili(countdown - 0.6)
 		if c != last_count:
@@ -990,6 +1150,7 @@ func step(dt: float, inp) -> void:
 		if countdown <= 0.6:
 			state = "playing"
 		weapons.step(dt, inp)
+		Net.quiet -= 1
 		return
 	if state == "boss_intro":
 		_step_boss_intro(dt, inp)
@@ -1005,7 +1166,7 @@ func step(dt: float, inp) -> void:
 	var fighting: bool = state != "playing"
 	if inp.keys_pressed.has(KEY_B) or inp.keys_pressed.has(KEY_SPACE):
 		start_bullet_time()
-	if bt.active:
+	if bt.active and not Net.is_guest():
 		bt.t -= dt
 		if bt.t <= 0:
 			_end_bullet_time()
@@ -1019,12 +1180,15 @@ func step(dt: float, inp) -> void:
 
 	var walking := phase == "walk_out" or phase == "route" or phase == "walk_in"
 	if fighting:
-		riders.step(gdt, NO_SPAWN, elapsed())
-		boss.step(gdt)
-		if state == "boss":
+		_step_riders(gdt)
+		_step_boss(gdt)
+		if state == "boss" and not Net.is_guest():
 			hud.set_boss(boss.bar_state())
 	elif walking:
 		_step_walk(gdt, inp)
+	elif Net.is_guest():
+		time = maxf(0.0, time - gdt)
+		_step_riders(gdt)
 	else:
 		var prev_sec = ceili(time)
 		time -= gdt
@@ -1034,13 +1198,10 @@ func step(dt: float, inp) -> void:
 		var later := phase == "square2" or phase == "square3" or phase == "square4"
 		if later:   # the later squares of the adventure start busy
 			intensity = maxf(intensity, {"square2": 0.55, "square3": 0.65, "square4": 0.75}[phase])
-		var diff = Config.difficulty(intensity, level)
+		var diff = coop.harder(Config.difficulty(intensity, level))
 		if round_time > 60 and elapsed() >= next_refill and time > 5:
 			next_refill += 60
-			var healed = hearts < max_hearts
-			if healed:
-				hearts += 1
-				hud.set_hearts(hearts, max_hearts)
+			var healed := _heal()
 			world.reset_ijsje()
 			effects.popup_screen("OBER: NIEUW IJSJE! +1 ♥" if healed else "OBER: NIEUW IJSJE!", "bonus", 0.5, 0.7, 2.0)
 			Sfx.ready_sound()
@@ -1049,18 +1210,22 @@ func step(dt: float, inp) -> void:
 	bullet_cam.cool(dt)
 	if winter.active:
 		winter.time_scale = bt.scale
-		_score_rules(winter.step_rules())
+		if not Net.is_guest():
+			_score_rules(winter.step_rules())
 	street.time_scale = bt.scale
-	_score_rules(street.step(gdt))
+	var rolled := street.step(gdt)
+	if not Net.is_guest():
+		_score_rules(rolled)
 	weapons.step(dt, inp)
-	weapons.try_fire(inp)
+	if not coop.benched():
+		weapons.try_fire(inp)
 	_update_projectiles(dt * maxf(bt.scale, 0.5))
 	hud.set_score(score)
 	if phase == "square2" or phase == "square3" or phase == "square4":   # just sat down: turn back to the square
 		view_yaw = lerp_angle(view_yaw, 0.0, minf(1.0, dt * 2.0))
 	if not fighting and not walking:
 		hud.set_time(time)
-		if time <= 0:
+		if time <= 0 and not Net.is_guest():
 			if phase == "square1":
 				_start_walk_out(1)
 			elif phase == "square2":
@@ -1071,11 +1236,11 @@ func step(dt: float, inp) -> void:
 			elif phase == "square3":
 				_start_walk_out(3)
 			elif boss_on:
-				start_boss()
+				Net.both(self, "start_boss")
 			elif Config.map_id == "oudemarkt":
-				start_finale()
+				Net.both(self, "start_finale")
 			else:
-				start_fireworks()
+				Net.both(self, "start_fireworks")
 
 
 # ------------------------------------------------------------ adventure mode
@@ -1290,6 +1455,9 @@ func _sit_down() -> void:
 func end_round(reason: String) -> void:
 	if state == "ended":
 		return
+	if Net.live:
+		coop.finish(reason)
+	Net.live = false
 	state = "ended"
 	hud.show_boss(false)
 	hud.set_cinematic(false)

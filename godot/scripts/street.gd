@@ -327,18 +327,27 @@ func _bunch(m: Node3D, at: Vector3) -> void:
 	_bunches.append({"mm": mm, "root": root, "li": li, "pts": pts, "up": range(BALLOONS).map(func(_i): return true), "back": 0.0})
 
 
+func net_pop(bi: int, i: int) -> void:
+	if bi >= 0 and bi < _bunches.size() and i >= 0 and i < BALLOONS and _bunches[bi].up[i]:
+		_pop(_bunches[bi], i)
+
+
 func _pop(b: Dictionary, i: int) -> Dictionary:
+	Net.tap(self, "net_pop", [_bunches.find(b), i])
+	Net.quiet += 1
 	b.up[i] = false
 	var at: Vector3 = (b.root as Node3D).to_global(b.pts[i])
 	(b.mm as MultiMesh).set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * 0.001), b.pts[i]))
 	effects.splat(at, BALLOON_COLS[i], false)
 	Sfx.play("katapult", 0.0, 1.9)
 	if b.up.any(func(u): return u):
+		Net.quiet -= 1
 		return {"at": at, "pts": Config.SCORE.balloon, "label": "PLOP!"}
 	b.back = 15.0
 	(b.li as Node3D).visible = false
 	for k in 3:
 		effects.firework((b.root as Node3D).global_position + Vector3(0, 2, 0), 8.0 + k * 2.0, "ball", BALLOON_COLS[k])
+	Net.quiet -= 1
 	return {"at": at, "pts": Config.SCORE.bunch, "label": "HELE TROS!", "meter": true}
 
 
@@ -348,15 +357,22 @@ func _on_goods(kind: String, table: Vector3, _push: Vector3) -> void:
 	var out := Config.FOUNTAIN - table   # onto the square, wherever the shot came from
 	out = Vector3(out.x, 0, out.z).normalized()
 	for i in 3:
-		var c: Array = _cheese[i]
-		var pivot := Node3D.new()
-		add_child(pivot)
-		var mi := MeshInstance3D.new()
-		mi.mesh = c[0]
-		mi.material_override = c[1]
-		pivot.add_child(mi)
-		pivot.global_position = table + out * 1.5 + out.cross(Vector3.UP) * (i - 1) * 0.8
-		_roll(pivot, _aim(pivot.global_position, out, i) * randf_range(8.0, 10.0) + Vector3(0, 2.5, 0), c[2], "kaas")
+		var from := table + out * 1.5 + out.cross(Vector3.UP) * (i - 1) * 0.8
+		var v := _aim(from, out, i) * randf_range(8.0, 10.0) + Vector3(0, 2.5, 0)
+		Net.event(["c", "street", "net_cheese", [i, from, v]])
+		net_cheese(i, from, v)
+
+
+func net_cheese(i: int, from: Vector3, v: Vector3) -> void:
+	var c: Array = _cheese[clampi(i, 0, 2)]
+	var pivot := Node3D.new()
+	add_child(pivot)
+	var mi := MeshInstance3D.new()
+	mi.mesh = c[0]
+	mi.material_override = c[1]
+	pivot.add_child(mi)
+	pivot.global_position = from
+	_roll(pivot, v, c[2], "kaas")
 
 
 ## Towards a fatbiker in front of it, if there is one (it's no fun when they all roll past), with some lead.
@@ -380,6 +396,15 @@ func _roll(n: Node3D, v: Vector3, r: float, kind: String) -> void:
 
 
 func _launch_keg(k: Dictionary, dir: Vector3) -> Dictionary:
+	var at := (k.n as Node3D).global_position + Vector3(0, 0.38, 0)
+	Net.both(self, "net_keg", [_kegs.find(k), _aim(at, dir) * 13.0 + Vector3(0, 2.0, 0)])
+	return {"at": at + Vector3(0, 1, 0), "pts": Config.SCORE.keg, "label": "FUST!"}
+
+
+func net_keg(i: int, v: Vector3) -> void:
+	if i < 0 or i >= _kegs.size():
+		return
+	var k: Dictionary = _kegs[i]
 	k.gone = KEG_BACK
 	var n: Node3D = k.n
 	n.visible = false
@@ -389,11 +414,10 @@ func _launch_keg(k: Dictionary, dir: Vector3) -> Dictionary:
 	pivot.add_child(body)
 	body.position = Vector3(0, -0.38, 0)
 	pivot.global_position = n.global_position + Vector3(0, 0.38, 0)
-	_roll(pivot, _aim(pivot.global_position, dir) * 13.0 + Vector3(0, 2.0, 0), 0.29, "fust")
+	_roll(pivot, v, 0.29, "fust")
 	Sfx.clank()
 	Sfx.play("plons", -4.0, 1.5)
 	effects.puff(pivot.global_position, Color("fff6dc"), 10, 0.9)
-	return {"at": pivot.global_position + Vector3(0, 1, 0), "pts": Config.SCORE.keg, "label": "FUST!"}
 
 
 # ------------------------------------------------------------ being shot at
@@ -420,6 +444,9 @@ func _near(best: Dictionary, o: Vector3, dir: Vector3, far: float, c: Vector3, r
 
 
 func hit(item: Dictionary, dir: Vector3) -> Dictionary:
+	if Net.is_guest():
+		Net.claim(["toy", _kegs.find(item.keg), dir] if item.has("keg") else ["pop", _bunches.find(item.bunch), item.i])
+		return {"claimed": true}
 	return _launch_keg(item.keg, dir) if item.has("keg") else _pop(item.bunch, item.i)
 
 
@@ -430,11 +457,21 @@ func shot(at: Vector3) -> Dictionary:
 			continue
 		for p in b.pts:
 			if p.distance_squared_to(at) < 0.8:
+				if Net.is_guest():
+					Net.claim(["bell", at])
+					return {"claimed": true}
 				return _toll(b, at)
 	return {}
 
 
+func net_toll(i: int, at: Vector3) -> void:
+	if i >= 0 and i < _bells.size():
+		_toll(_bells[i], at)
+
+
 func _toll(b: Dictionary, at: Vector3) -> Dictionary:
+	Net.tap(self, "net_toll", [_bells.find(b), at])
+	Net.quiet += 1
 	b.cd = BELL_COOLDOWN
 	Sfx.play("churchbell", 2.0)
 	effects.add_shake(0.35)
@@ -446,6 +483,7 @@ func _toll(b: Dictionary, at: Vector3) -> Dictionary:
 				RiderAnim.react(r.anims[0], "Shock")
 			if randf() < 0.5:
 				effects.bubble(r.root, Vector3(0, 2.5, 0), DAZED.pick_random(), false, 1.8)
+	Net.quiet -= 1
 	return {"at": at, "pts": Config.SCORE.bell, "label": "BIM BAM!", "big": "BIM! BAM!"}
 
 
@@ -466,15 +504,19 @@ func blast(at: Vector3, r: float) -> Array:
 
 ## You knocked someone off: the public loves it.
 func cheer(n := 1) -> void:
+	Net.tap(self, "cheer", [n])
+	Net.quiet += 1
 	_cheer = minf(1.6, _cheer + 0.7 + 0.3 * n)
 	if _say <= 0.0 and not _guests.is_empty() and randf() < 0.35:
 		_say = 5.0
 		var near := _guests.filter(func(g): return is_instance_valid(g) and g.is_visible_in_tree() and g.global_position.distance_to(world.eye) < 26.0)
 		if not near.is_empty():
 			effects.bubble(near.pick_random(), Vector3(0, 2.25, 0), GUEST_LINES.pick_random(), false, 1.8)
+	Net.quiet -= 1
 
 
 func scare_pigeons() -> void:
+	Net.tap(self, "scare_pigeons")
 	if _pigeon_t < 0.0:
 		_pigeon_t = 0.0
 
@@ -483,6 +525,13 @@ func scare_pigeons() -> void:
 
 ## Rolling kegs and cheeses. Returns the riders they took: [{rider, kind: "kegel", chain, point}], for Game to score.
 func step(dt: float) -> Array:
+	Net.quiet += 1   # rolling kegs clank on every screen by themselves (a guest's don't knock anybody over)
+	var out := _step(dt)
+	Net.quiet -= 1
+	return out
+
+
+func _step(dt: float) -> Array:
 	var out: Array = []
 	for i in range(_rolls.size() - 1, -1, -1):
 		var d: Dictionary = _rolls[i]
@@ -513,7 +562,7 @@ func step(dt: float) -> Array:
 			n.global_basis = Basis(axis, d.a) * Basis(Quaternion(Vector3.UP, axis))
 		if d.kind == "fust" and d.life > 1.6 and randf() < dt * 60.0:   # beer goes everywhere
 			effects._spawn("puff", Color(1.0, 0.96, 0.84, 0.85), randf_range(0.16, 0.34), p, Vector3(randf_range(-1.6, 1.6), randf_range(1.5, 4.0), randf_range(-1.6, 1.6)) - flat * 0.2, 0.6, 2.0, 6.0)
-		if sp > 2.5 and p.y < 1.2:
+		if sp > 2.5 and p.y < 1.2 and not Net.is_guest():
 			for r in riders.in_radius(Vector3(p.x, 0, p.z), d.r + 0.6):
 				d.chain += 1
 				riders.knock_off(r, flat.normalized(), minf(10.0, sp + 2.0), false)

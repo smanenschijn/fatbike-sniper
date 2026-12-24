@@ -152,6 +152,7 @@ func _build_snowfall() -> void:
 func crack(at: Vector3, radius := HOLE_R) -> void:
 	if not active or absf(at.y) > 1.6 or not on_ice(at):
 		return
+	Net.tap(self, "crack", [at, radius])
 	for h in holes:
 		if h.p.distance_to(at) < h.r + radius * 0.5:   # already broken here: it stays open longer
 			h.t = 0.0
@@ -159,9 +160,11 @@ func crack(at: Vector3, radius := HOLE_R) -> void:
 	if holes.size() >= MAX_HOLES:
 		holes.pop_front()
 	holes.append({"p": Vector3(at.x, 0, at.z), "t": 0.0, "r": radius})
+	Net.quiet += 1
 	Sfx.play("ice_crack")
 	effects.splash(Vector3(at.x, 0, at.z))
 	effects.puff(Vector3(at.x, 0.2, at.z), Color("e8f4ff"), 12, 1.1)
+	Net.quiet -= 1
 	for i in 9:   # slabs of ice fly up and slide away
 		var n := MeshInstance3D.new()
 		n.mesh = _floe()
@@ -255,11 +258,22 @@ func shot(collider, dir: Vector3) -> Dictionary:
 		return {}
 	for s in _snowmen:
 		if s.alive and (s.n as Node).is_ancestor_of(collider):
+			if Net.is_guest():
+				Net.claim(["snow", _snowmen.find(s), dir])
+				return {"claimed": true}
 			return burst(s, dir)
 	return {}
 
 
+## Co-op: a snowman fell apart on the host's screen.
+func net_snow(i: int, dir: Vector3) -> void:
+	if i >= 0 and i < _snowmen.size() and _snowmen[i].alive:
+		burst(_snowmen[i], dir)
+
+
 func burst(s: Dictionary, dir: Vector3) -> Dictionary:
+	Net.tap(self, "net_snow", [_snowmen.find(s), dir])
+	Net.quiet += 1
 	s.alive = false
 	var n: MeshInstance3D = s.n
 	var at := n.global_position + Vector3(0, 1.0, 0)
@@ -278,6 +292,7 @@ func burst(s: Dictionary, dir: Vector3) -> Dictionary:
 		effects.add_debris(m, m.global_position, dir * randf_range(1, 5) + Vector3(randf_range(-3, 3), randf_range(2, 6.5), randf_range(-3, 3)),
 			Vector3(randf() * 9, 0, randf() * 9), {"radius": 0.1, "life": randf_range(1.6, 3.0), "bounce": 0.15})
 	Sfx.splat(at.distance_to(world.eye))
+	Net.quiet -= 1
 	return {"at": at, "line": SNOWMAN_LINES.pick_random()}
 
 
@@ -404,4 +419,6 @@ func _process(real: float) -> void:
 	_line_t -= dt
 	if _line_t < 0.0 and not _fans.is_empty():
 		_line_t = randf_range(6.0, 11.0)
+		Net.quiet += 1   # everybody hears their own spectators
 		effects.bubble(_fans.pick_random().n, Vector3(0, 2.3, 0), CROWD_LINES.pick_random(), false, 2.2)
+		Net.quiet -= 1

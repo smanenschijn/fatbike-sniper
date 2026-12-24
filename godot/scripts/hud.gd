@@ -10,6 +10,11 @@ signal resume_pressed
 signal option_changed(key: String, value)
 signal music_toggle
 signal save_name(name: String)
+signal coop_pressed
+signal coop_host(name: String)
+signal coop_join(name: String, code: String)
+signal coop_leave
+signal coop_share
 
 const INK := Color("121216")
 const YELLOW := Color("ffd23f")
@@ -74,6 +79,29 @@ var _cinematic := false
 var _fade: ColorRect
 var _font_ammo: Font
 var _fade_tw: Tween
+
+
+# co-op
+var _coop: VBoxContainer
+var _coop_name: LineEdit
+var _coop_code: LineEdit
+var _coop_status: Label
+var _coop_buttons: Array = []
+var _lobby: PanelContainer
+var _lobby_code: Label
+var _lobby_link: Label
+var _lobby_qr: TextureRect
+var _lobby_players: VBoxContainer
+var _share: Button
+var _start: Button
+var _hs_card: PanelContainer
+var _in_lobby := false
+var _team: TeamList
+var _end_team: VBoxContainer
+var _again: Button
+var _again_wait: Label
+var _pause_title: Label
+var _pause_menu: Button
 
 
 func _ready() -> void:
@@ -144,7 +172,8 @@ func _button(text: String, size := 40, secondary := false) -> Button:
 	b.add_theme_font_size_override("font_size", size)
 	for st in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		b.add_theme_color_override(st, INK)
-	for state_name in ["normal", "hover", "pressed", "focus"]:
+	b.add_theme_color_override("font_disabled_color", INK)
+	for state_name in ["normal", "hover", "pressed", "focus", "disabled"]:
 		var sb = StyleBoxFlat.new()
 		sb.bg_color = Color("fff8ea") if secondary else (ORANGE if state_name == "pressed" else YELLOW)
 		if state_name == "hover" and not secondary:
@@ -257,6 +286,13 @@ func _build_game_ui() -> void:
 	score_box.add_child(_score)
 	game_ui.add_child(score_box)
 	_play_widgets.append(score_box)
+
+	_team = TeamList.new()
+	_team.font = font
+	_team.position = Vector2(24, 112)
+	_team.scale = Vector2.ONE * 1.2
+	game_ui.add_child(_team)
+	_play_widgets.append(_team)
 
 	_timer = _label("60", 70, Color.WHITE, 12)
 	_timer.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -450,6 +486,7 @@ func _build_boss_ui() -> void:
 func set_cinematic(on: bool) -> void:
 	if on == _cinematic:
 		return
+	Net.tap(self, "set_cinematic", [on])
 	_cinematic = on
 	for w in _play_widgets:
 		w.visible = not on
@@ -462,6 +499,7 @@ func set_cinematic(on: bool) -> void:
 
 
 func show_boss(on: bool, title := "") -> void:
+	Net.tap(self, "show_boss", [on, title])
 	_boss_box.visible = on
 	if title != "":
 		(_boss_box.get_child(0) as Label).text = title
@@ -601,6 +639,7 @@ func set_meter(v: float, active: bool) -> void:
 
 
 func set_bullet(on: bool) -> void:
+	Net.tap(self, "set_bullet", [on])
 	var tw = create_tween().set_parallel()
 	for i in 2:
 		var bar: ColorRect = _letterbox[i]
@@ -619,6 +658,7 @@ func hurt() -> void:
 
 
 func message(text: String, secs := 0.9) -> void:
+	Net.tap(self, "message", [text, secs])
 	_center.text = text
 	_center_t = secs
 	_center.scale = Vector2.ONE * 1.6
@@ -651,6 +691,10 @@ func _build_title() -> void:
 	_info = VBoxContainer.new()
 	_info.add_theme_constant_override("separation", 16)
 	v.add_child(_info)
+	_coop = VBoxContainer.new()
+	_coop.add_theme_constant_override("separation", 16)
+	v.add_child(_coop)
+	_build_coop()
 	_build_home()
 	_build_info()
 	_build_setup()
@@ -687,15 +731,20 @@ func _build_home() -> void:
 	_home.add_child(tag)
 	var modes = HBoxContainer.new()
 	modes.alignment = BoxContainer.ALIGNMENT_CENTER
-	modes.add_theme_constant_override("separation", 28)
+	modes.add_theme_constant_override("separation", 22)
 	for m in [[false, "KLASSIEK", "Kies een plein en een tijd.\nHaal er zoveel mogelijk van hun fiets."],
 			[true, "CAMPAGNE", "Van 't Pleintje met je ijsje door de stad\nnaar het Donutplein en Wollahbi."]]:
-		var b = _card_button(m[1], m[2], 380, 150, 64, 16)
+		var b = _card_button(m[1], m[2], 360, 150, 60, 15)
 		for st in ["normal", "hover"]:
 			(b.get_theme_stylebox(st) as StyleBoxFlat).bg_color = YELLOW if st == "normal" else Color("ffde66")
 		var adv: bool = m[0]
 		b.pressed.connect(func(): mode_selected.emit(adv))
 		modes.add_child(b)
+	var together = _card_button("CO-OP", "Samen knallen op één terras, ieder op\nz'n eigen telefoon of laptop. Tot 4 spelers.", 360, 150, 60, 15)
+	for st in ["normal", "hover"]:
+		(together.get_theme_stylebox(st) as StyleBoxFlat).bg_color = Color("6fd3ff") if st == "normal" else Color("93e0ff")
+	together.pressed.connect(func(): coop_pressed.emit())
+	modes.add_child(together)
 	_home.add_child(modes)
 	var small = HBoxContainer.new()
 	small.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -728,6 +777,183 @@ func _build_info() -> void:
 	_info.add_child(close)
 
 
+# ------------------------------------------------------------ co-op
+
+func _line_edit(hint: String, length: int, w: float) -> LineEdit:
+	var e = LineEdit.new()
+	e.placeholder_text = hint
+	e.max_length = length
+	e.add_theme_font_override("font", font)
+	e.add_theme_font_size_override("font_size", 30)
+	e.custom_minimum_size = Vector2(w, 64)
+	e.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return e
+
+
+## Your name, then a new room or a friend's.
+func _build_coop() -> void:
+	var t = _label("CO-OP", 64, YELLOW, 10)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_coop.add_child(t)
+	var sub = _label("Eén opent een kamer, de rest doet mee met de code, de link of de QR-code.\nIedereen speelt op z'n eigen scherm: telefoon, tablet of laptop.", 18, Color("fff8ea"), 6, true)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_coop.add_child(sub)
+	var np = _panel()
+	np.mouse_filter = Control.MOUSE_FILTER_PASS
+	np.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var nh = HBoxContainer.new()
+	nh.add_theme_constant_override("separation", 14)
+	nh.add_child(_label("JOUW NAAM", 22, YELLOW, 4))
+	_coop_name = _line_edit("Naam", 12, 280)
+	nh.add_child(_coop_name)
+	np.add_child(nh)
+	_coop.add_child(np)
+	var row = HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 24)
+	var open = _button("NIEUWE KAMER", 40)
+	open.pressed.connect(func(): coop_host.emit(_coop_name.text))
+	row.add_child(open)
+	row.add_child(_label("OF", 26, Color.WHITE, 6))
+	_coop_code = _line_edit("CODE", 4, 150)
+	_coop_code.text_changed.connect(func(s: String):
+		var at := _coop_code.caret_column
+		_coop_code.text = Net.clean_code(s)
+		_coop_code.caret_column = at)
+	_coop_code.text_submitted.connect(func(_s): coop_join.emit(_coop_name.text, _coop_code.text))
+	row.add_child(_coop_code)
+	var join = _button("MEEDOEN", 40)
+	join.pressed.connect(func(): coop_join.emit(_coop_name.text, _coop_code.text))
+	row.add_child(join)
+	_coop.add_child(row)
+	_coop_buttons = [open, join]
+	_coop_status = _label("", 20, Color("ffb0a0"), 6, true)
+	_coop_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_coop.add_child(_coop_status)
+	var back = _button("‹ TERUG", 30, true)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.pressed.connect(func(): back_pressed.emit())
+	_coop.add_child(back)
+
+
+func show_coop(nm: String, code := "", status := "") -> void:
+	_home.visible = false
+	_setup.visible = false
+	_info.visible = false
+	_coop.visible = true
+	if nm != "":
+		_coop_name.text = nm
+	if code != "":
+		_coop_code.text = code
+	coop_status(status)
+
+
+func coop_status(text: String, busy := false) -> void:
+	_coop_status.text = text
+	for b in _coop_buttons:
+		b.disabled = busy
+		b.modulate.a = 0.5 if busy else 1.0
+
+
+## The room: code, link, QR and who's in, above the options (the host picks, the others watch).
+func _build_lobby() -> void:
+	_lobby = _panel()
+	_lobby.mouse_filter = Control.MOUSE_FILTER_PASS
+	_lobby.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var h = HBoxContainer.new()
+	h.add_theme_constant_override("separation", 26)
+	_lobby_qr = TextureRect.new()
+	_lobby_qr.custom_minimum_size = Vector2(164, 164)
+	_lobby_qr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_lobby_qr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	h.add_child(_lobby_qr)
+	var mid = VBoxContainer.new()
+	mid.alignment = BoxContainer.ALIGNMENT_CENTER
+	mid.add_theme_constant_override("separation", 0)
+	mid.add_child(_label("CODE", 20, Color.WHITE, 4))
+	_lobby_code = _label("", 76, YELLOW, 10)
+	mid.add_child(_lobby_code)
+	_lobby_link = _label("", 14, Color("fff8ea"), 0, true)
+	mid.add_child(_lobby_link)
+	_share = _button("DEEL DE LINK", 22, true)
+	_share.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_share.pressed.connect(func(): coop_share.emit())
+	mid.add_child(_share)
+	h.add_child(mid)
+	var right = VBoxContainer.new()
+	right.custom_minimum_size = Vector2(250, 0)
+	right.add_child(_label("AAN TAFEL", 20, Color.WHITE, 4))
+	_lobby_players = VBoxContainer.new()
+	_lobby_players.add_theme_constant_override("separation", 0)
+	right.add_child(_lobby_players)
+	h.add_child(right)
+	_lobby.add_child(h)
+	_lobby.visible = false
+	_setup.add_child(_lobby)
+
+
+func show_lobby(code: String, link: String, players: Dictionary, me: int, host: bool) -> void:
+	_home.visible = false
+	_info.visible = false
+	_coop.visible = false
+	_setup.visible = true
+	_in_lobby = true
+	_setup_title.visible = false
+	_setup_sub.text = "Laat je maatjes de code scannen, kies een plein en knal los." if host else "De host kiest het plein en start de ronde. Zit je goed?"
+	_lobby.visible = true
+	_hs_card.visible = false
+	for c in _classic_only:
+		c.visible = true
+	if _lobby_code.text != code:
+		_lobby_code.text = code
+		_lobby_link.text = link.replace("https://", "").replace("http://", "")
+		_lobby_qr.texture = Qr.texture(link)
+	for c in _lobby_players.get_children():
+		_lobby_players.remove_child(c)
+		c.queue_free()
+	var ids := players.keys()
+	ids.sort()
+	for i in 4:
+		var lb: Label
+		if i < ids.size():
+			lb = _label(String(players[ids[i]].name) + (" (jij)" if ids[i] == me else "") + (" · host" if ids[i] == 1 else ""), 26, Net.COLORS[i], 6)
+		else:
+			lb = _label("stoel vrij", 20, Color(1, 1, 1, 0.35), 0, true)
+		_lobby_players.add_child(lb)
+	for key in _opt_buttons:
+		for b in _opt_buttons[key]:
+			b.disabled = not host
+	_start.visible = host
+	_start.disabled = players.size() < 2
+	_start.modulate.a = 0.5 if _start.disabled else 1.0
+	_start.text = "WACHT OP EEN MAATJE" if _start.disabled else "SPELEN"
+
+
+func shared(text: String) -> void:
+	_share.text = text
+	get_tree().create_timer(2.0).timeout.connect(func(): _share.text = "DEEL DE LINK")
+
+
+func _leave_lobby_look() -> void:
+	_in_lobby = false
+	_lobby.visible = false
+	_setup_title.visible = true
+	_hs_card.visible = true
+	for key in _opt_buttons:
+		for b in _opt_buttons[key]:
+			b.disabled = false
+	_start.visible = true
+	_start.disabled = false
+	_start.modulate.a = 1.0
+	_start.text = "SPELEN"
+
+
+## Co-op: who's at the tables, their hearts and their share of the score.
+func set_team(list: Array) -> void:
+	_team.items = list
+	_team.queue_redraw()
+
+
 ## Step 2: the options for the chosen mode, then play.
 func _build_setup() -> void:
 	_setup_title = _label("", 64, YELLOW, 10)
@@ -736,6 +962,7 @@ func _build_setup() -> void:
 	_setup_sub = _label("", 18, Color("fff8ea"), 6, true)
 	_setup_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_setup.add_child(_setup_sub)
+	_build_lobby()
 	# level select: one card per square (classic only)
 	var maps = HBoxContainer.new()
 	maps.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -785,13 +1012,14 @@ func _build_setup() -> void:
 	var back = _button("‹ TERUG", 30, true)
 	back.pressed.connect(func(): back_pressed.emit())
 	starts.add_child(back)
-	var start = _button("SPELEN", 48)
-	start.pressed.connect(func(): start_pressed.emit())
-	starts.add_child(start)
+	_start = _button("SPELEN", 48)
+	_start.pressed.connect(func(): start_pressed.emit())
+	starts.add_child(_start)
 	_setup.add_child(starts)
 	var hs = _card("HALL OF FAME", "")
 	hs.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	hs.custom_minimum_size = Vector2(420, 0)
+	_hs_card = hs
 	_hs_title = VBoxContainer.new()
 	_hs_mode = _label("", 14, Color("c8bfae"), 0, true)
 	hs.get_child(0).add_child(_hs_mode)
@@ -803,6 +1031,7 @@ func show_home() -> void:
 	_home.visible = true
 	_setup.visible = false
 	_info.visible = false
+	_coop.visible = false
 
 
 func show_info(on: bool) -> void:
@@ -812,10 +1041,12 @@ func show_info(on: bool) -> void:
 
 ## A sub page of the title (setup or info) is open, so Esc should go back to the home page.
 func on_sub_page() -> bool:
-	return title_screen.visible and (_setup.visible or _info.visible)
+	return title_screen.visible and (_setup.visible or _info.visible or _coop.visible)
 
 
 func show_setup(adventure: bool) -> void:
+	_leave_lobby_look()
+	_coop.visible = false
 	_home.visible = false
 	_setup.visible = true
 	_setup_title.text = "CAMPAGNE" if adventure else "KLASSIEK"
@@ -842,7 +1073,7 @@ func sync_options(settings: Dictionary) -> void:
 			var on: bool = b.get_meta("value") == settings[key]
 			b.modulate = Color(1, 1, 1, 1) if on else Color(1, 1, 1, 0.55)
 			if b.has_meta("card"):
-				for st in ["normal", "hover", "focus"]:
+				for st in ["normal", "hover", "focus", "disabled"]:
 					(b.get_theme_stylebox(st) as StyleBoxFlat).bg_color = YELLOW if on else Color("fff8ea")
 			b.add_theme_color_override("font_color", ORANGE.darkened(0.3) if on else INK)
 
@@ -868,7 +1099,9 @@ func show_title(on: bool) -> void:
 func _build_pause() -> void:
 	pause_screen = _screen()
 	var v: VBoxContainer = pause_screen.get_meta("content")
-	v.add_child(_label("GEPAUZEERD", 90, YELLOW, 12))
+	_pause_title = _label("GEPAUZEERD", 90, YELLOW, 12)
+	_pause_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(_pause_title)
 	var b = _button("VERDER", 40)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	b.pressed.connect(func(): resume_pressed.emit())
@@ -877,10 +1110,14 @@ func _build_pause() -> void:
 	m.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	m.pressed.connect(func(): menu_pressed.emit())
 	v.add_child(m)
+	_pause_menu = m
 	pause_screen.visible = false
 
 
-func show_pause(on: bool) -> void:
+## together: co-op, where the others play on.
+func show_pause(on: bool, together := false) -> void:
+	_pause_title.text = "DE REST KNALT DOOR!" if together else "GEPAUZEERD"
+	_pause_menu.text = "VAN TAFEL GAAN" if together else "MENU"
 	pause_screen.visible = on
 
 
@@ -900,6 +1137,10 @@ func _build_end() -> void:
 	_end_stats.add_theme_constant_override("h_separation", 30)
 	sp.add_child(_end_stats)
 	sp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_end_team = VBoxContainer.new()
+	_end_team.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_end_team.add_theme_constant_override("separation", -4)
+	v.add_child(_end_team)
 	v.add_child(sp)
 	_name_row = HBoxContainer.new()
 	_name_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -925,8 +1166,11 @@ func _build_end() -> void:
 	menu.pressed.connect(func(): menu_pressed.emit())
 	var again = _button("NOG EEN KEER", 40)
 	again.pressed.connect(func(): start_pressed.emit())
+	_again = again
+	_again_wait = _label("De host start de volgende ronde", 20, Color.WHITE, 6, true)
 	row.add_child(menu)
 	row.add_child(again)
+	row.add_child(_again_wait)
 	v.add_child(row)
 	end_screen.visible = false
 
@@ -934,14 +1178,26 @@ func _build_end() -> void:
 ## Touch never turns into mouse clicks in this project (emulate_mouse_from_touch is off), and a LineEdit only
 ## starts editing (and opens the on-screen keyboard) on a mouse click, so on a phone or tablet do that ourselves.
 func _input(e: InputEvent) -> void:
-	if e is InputEventScreenTouch and e.pressed and end_screen.visible and _name_row.is_visible_in_tree() \
-			and _name_edit.get_global_rect().has_point(e.position):
-		_name_edit.grab_focus()
-		_name_edit.edit()
-		get_viewport().set_input_as_handled()
+	if not (e is InputEventScreenTouch and e.pressed):
+		return
+	for ed in [_name_edit, _coop_name, _coop_code]:
+		if ed.is_visible_in_tree() and ed.get_global_rect().has_point(e.position):
+			ed.grab_focus()
+			ed.edit()
+			get_viewport().set_input_as_handled()
 
 
-func show_end(reason: String, rank: String, mode_label: String, score: int, stats: Dictionary, qualifies: bool) -> void:
+## team: co-op, everybody's share (Coop.team). guest: only the host can start again.
+func show_end(reason: String, rank: String, mode_label: String, score: int, stats: Dictionary, qualifies: bool, team := [], guest := false) -> void:
+	for c in _end_team.get_children():
+		c.queue_free()
+	team.sort_custom(func(a, b): return a.score > b.score)
+	for i in team.size():
+		var lb = _label("%d. %s   %d" % [i + 1, team[i].name, team[i].score], 30, team[i].color, 6)
+		lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_end_team.add_child(lb)
+	_again.visible = not guest
+	_again_wait.visible = guest
 	_end_reason.text = reason
 	_end_rank.text = rank
 	_end_mode.text = mode_label
@@ -957,7 +1213,7 @@ func show_end(reason: String, rank: String, mode_label: String, score: int, stat
 		v.add_child(_label(str(pair[1]), 28, YELLOW, 4))
 		_end_stats.add_child(v)
 	_name_row.visible = qualifies
-	_name_edit.text = ""
+	_name_edit.text = Net.my_name if not team.is_empty() else ""
 	end_screen.visible = true
 
 
@@ -998,6 +1254,33 @@ class HeartIcon extends Control:
 		draw_colored_polygon(pts, col)
 		pts.append(pts[0])
 		draw_polyline(pts, Color("121216"), 2.5, true)
+
+
+class TeamList extends Control:
+	var items: Array = []   # Coop.team()
+	var font: Font
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var ink := Color("121216")
+		for i in items.size():
+			var it: Dictionary = items[i]
+			var y := i * 30.0
+			draw_rect(Rect2(0, y, 250, 26), Color(ink, 0.8))
+			draw_rect(Rect2(0, y, 6, 26), it.color)
+			var out: bool = it.out > 0
+			draw_string(font, Vector2(14, y + 19), it.name, HORIZONTAL_ALIGNMENT_LEFT, 104, 16, Color(it.color, 0.6) if out else it.color)
+			if out:
+				draw_string(font, Vector2(122, y + 19), "ijsje %d" % it.out, HORIZONTAL_ALIGNMENT_LEFT, 60, 15, Color("ff8a80"))
+			else:
+				for k in it.hearts:
+					var c := Vector2(128 + k * 14, y + 13)
+					draw_circle(c + Vector2(-2.6, -1.8), 3.4, Color("e63946"))
+					draw_circle(c + Vector2(2.6, -1.8), 3.4, Color("e63946"))
+					draw_colored_polygon(PackedVector2Array([c + Vector2(-5.6, -0.4), c + Vector2(5.6, -0.4), c + Vector2(0, 6)]), Color("e63946"))
+			draw_string(font, Vector2(186, y + 19), str(it.score), HORIZONTAL_ALIGNMENT_RIGHT, 58, 16, Color.WHITE)
 
 
 class BossBar extends Control:
@@ -1080,6 +1363,10 @@ class ThreatOverlay extends Control:
 		for it in items:
 			var u: float = it.urgency
 			var knife: bool = it.kind == "knife"
+			if it.kind == "mate":   # meant for a friend: shoot it down for them if you like
+				if it.onscreen:
+					draw_arc(it.screen, lerpf(16.0, 34.0, u), 0, TAU, 32, Color(0.35, 0.8, 1.0, 0.7), 2.5)
+				continue
 			var col := Color("ff2a3a") if knife else Color("ff9a1f")
 			var pulse := 0.5 + 0.5 * sin(t * (10.0 + 8.0 * u))
 			if it.onscreen:

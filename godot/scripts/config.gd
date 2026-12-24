@@ -145,6 +145,22 @@ static var MAPS := {
 		"boss_entries": {"LegL": "oost", "LegR": "west", "Torso": "brug", "ArmL": "kade_o", "ArmR": "kade_w"},
 	},
 }
+## Co-op seats at the terrace: [from the first player's eyes, their ice cream from their own eyes]. Player 2 sits across your
+## own table, 3 and 4 at the next ones.
+const SEATS := [[Vector3.ZERO, Vector3(-0.38, -0.445, -0.55)], [Vector3(1.35, 0, -0.5), Vector3(0.37, -0.445, -0.33)],
+	[Vector3(-2.45, 0, -0.5), Vector3(0.37, -0.445, -0.33)], [Vector3(2.45, 0, -0.5), Vector3(-0.37, -0.445, -0.33)]]
+const SEATS_AT := {
+	"oudemarkt": [SEATS[0], [Vector3(1.8, 0, -0.25), Vector3(0.37, -0.445, -0.33)], [Vector3(-2.0, 0, -0.25), Vector3(-0.37, -0.445, -0.33)],
+		[Vector3(3.0, 0, -0.25), Vector3(-0.37, -0.445, -0.33)]],
+	"winter": [SEATS[0], [Vector3(2.6, 0, 0), Vector3(0.4, -0.445, -0.4)], [Vector3(-2.8, 0, 0), Vector3(-0.4, -0.445, -0.4)],
+		[Vector3(-1.3, 0, -0.4), Vector3(0.72, -0.445, -0.2)]],
+}
+
+
+static func seat(slot: int) -> Array:
+	return SEATS_AT.get(map_id, SEATS)[clampi(slot, 1, 4) - 1]
+
+
 const MAP_ORDER := ["pleintje", "donut", "wollahbi", "oudemarkt", "winter"]
 const WINTER_SHOUTS := ["It giet oan!", "Elf steden? Elf kilometer!", "Klunen? Ik heb een motor!", "Mijn accu bevriest!",
 	"Glad joh!", "Remmen doet hij niet!", "Schaatsen is voor opa's!", "Warme chocomel!", "Ik drift, dus ik besta!", "Het ijs is dik zat!"]

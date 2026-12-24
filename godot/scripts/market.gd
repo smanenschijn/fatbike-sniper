@@ -173,12 +173,24 @@ func _get_up(st: Dictionary) -> void:
 
 ## Send a stall's goods flying: `push` is the main direction (a rider's speed, a shot's direction).
 func burst(st: Dictionary, push: Vector3, n := 12) -> void:
-	if st.cd > 0.0:
+	if st.cd > 0.0 or Net.is_guest():   # co-op: the host says when (net_burst)
 		return
+	Net.event(["c", "market", "net_burst", [stalls.find(st), push, n]])
+	Net.quiet += 1
+	_burst(st, push, n)
+	Net.quiet -= 1
+	burst_goods.emit(st.kind, st.table, push)
+
+
+func net_burst(i: int, push: Vector3, n: int) -> void:
+	if i >= 0 and i < stalls.size():
+		_burst(stalls[i], push, mini(n, 20))
+
+
+func _burst(st: Dictionary, push: Vector3, n: int) -> void:
 	st.cd = STALL_COOLDOWN
 	_duck(st)
 	var table: Vector3 = st.table
-	burst_goods.emit(st.kind, table, push)
 	effects.puff(table, Color("e8dcc4"), 3, 0.6)
 	Sfx.play("knock_off", 0.0, 0.9)
 	var kinds: Array = _meshes[st.kind]
@@ -215,6 +227,9 @@ func shot(collider: Object, point: Vector3, dir: Vector3) -> bool:
 		return false
 	for st in stalls:   # (the collision body is called Stall_..._col itself, so don't go by the name)
 		if (st.node as Node).is_ancestor_of(collider as Node):
+			if Net.is_guest():
+				Net.claim(["stall", stalls.find(st), dir])
+				return true
 			burst(st, Vector3(dir.x, 0, dir.z).normalized() * 3.0, 9)
 			return true
 	return false
@@ -271,6 +286,12 @@ func _remove(i: int) -> void:
 func step(dt: float) -> void:
 	if stalls.is_empty() and flying.is_empty():
 		return
+	Net.quiet += 1   # the vendors shout and duck on every screen by themselves
+	_step(dt)
+	Net.quiet -= 1
+
+
+func _step(dt: float) -> void:
 	# riders tearing past: a crash into the stall (once per rider per stall), vendors duck
 	for r in riders.list:
 		if not r.alive:

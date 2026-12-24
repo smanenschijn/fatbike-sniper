@@ -49,6 +49,7 @@ var knives: Array = []
 var spawn_timer := 1.0
 var retaliate_cooldown := 0.0
 var _next_id := 0
+var _next_knife := 0
 var bowl_chain := 0        # > 0 while a sliding bike knocks someone over (Winter): how many it already took
 var plunge := false       # this one goes straight down, into a hole in the ice
 var force_variant := ""   # dev: everybody is this variant (e.g. "V01", via --rider=V01)
@@ -197,6 +198,8 @@ func make_bike(frame: String, accent: String) -> Node3D:
 
 ## Everybody off the square, fast (the boss is coming). Knives in the air are dropped.
 func flee(lines := ["WEGWEZEN!", "HIJ KOMT ERAAN!", "MAMAAA!", "RENNEN!"]) -> void:
+	Net.tap(self, "flee", [lines])
+	Net.quiet += 1
 	for r in list:
 		r.speed = maxf(r.speed * 2.6, 18.0)
 		r.attack_point = null
@@ -205,14 +208,19 @@ func flee(lines := ["WEGWEZEN!", "HIJ KOMT ERAAN!", "MAMAAA!", "RENNEN!"]) -> vo
 	for k in knives:
 		k.mesh.queue_free()
 	knives.clear()
+	Net.quiet -= 1
 
 
-func _build(type: String) -> Dictionary:
-	var driver = _person()
-	var people = [driver]
-	if type == "duo":
-		people.append(_person(driver.id))
-	var bike_col: Array = Config.BIKE_COLORS.pick_random()
+## look: who rides what, as drawn on another player's screen ({} = pick somebody).
+func _build(type: String, look := {}) -> Dictionary:
+	if look.is_empty():
+		var driver = _person()
+		look = {"people": [driver], "bike": Config.BIKE_COLORS.pick_random()}
+		if type == "duo":
+			look.people.append(_person(driver.id))
+	var people: Array = look.people
+	var driver: Dictionary = people[0]
+	var bike_col: Array = look.bike
 	var model = Node3D.new()
 	model.position = Vector3(0.58, 0, 0)
 	var anims := []
@@ -264,7 +272,7 @@ func _build(type: String) -> Dictionary:
 		boombox.position = Vector3(-0.52 + 0.58, 1.02, 0)
 		pivot.add_child(boombox)
 		root.scale = Vector3.ONE * 1.25
-	return {"root": root, "pivot": pivot, "model": model, "bike": bike, "blob": blob, "boombox": boombox, "age": driver.meta.age, "anims": anims}
+	return {"root": root, "pivot": pivot, "model": model, "bike": bike, "blob": blob, "boombox": boombox, "age": driver.meta.age, "anims": anims, "look": look}
 
 
 # ------------------------------------------------------------ routes
@@ -372,6 +380,7 @@ func spawn(type: String, diff: Dictionary) -> Dictionary:
 			var b := c.get_closest_offset(e.hop[1])
 			hops.append([minf(a, b), maxf(a, b), e.hop[2]])
 	r.hops = hops
+	Net.event(["rider+", r.id, {"hops": hops}])
 	if entry.has("shouts") and type != "boss":
 		effects.bubble(r.root, Vector3(0, 2.5, 0), (entry.shouts as Array).pick_random(), false, 3.0)
 	return r
@@ -385,6 +394,7 @@ func spawn_path(type: String, pts: Array, speed_mul: float, attack_near := 0.0, 
 	var r = _spawn_on(type, curve, null, speed_mul)
 	r.attack_near = attack_near if type != "wheelie" else 0.0
 	r.hops = hops.map(func(h): return [curve.get_closest_offset(h[0]), curve.get_closest_offset(h[1]), h[2]])
+	Net.event(["rider+", r.id, {"hops": r.hops}])
 	return r
 
 
@@ -394,14 +404,19 @@ func spawn_rails(type: String, pts: Array, speed_at: Callable) -> Dictionary:
 	var curve := smooth_curve(pts)
 	curve.up_vector_enabled = true
 	var r = _spawn_on(type, curve, null, 1.0)
-	r.air = true
 	r.speed_at = speed_at
+	go_airborne(r)
+	Net.event(["rider+", r.id, {"air": true}])
+	_place(r, 0.0)
+	return r
+
+
+func go_airborne(r: Dictionary) -> void:
+	r.air = true
 	r.hit_pad = 0.6   # far away, high up and fast: forgiving
 	(r.blob as Node3D).visible = false
 	(r.root as Node3D).scale = Vector3.ONE * 2.0   # and big, so you spot him
 	(r.pivot as Node3D).add_child(_safety_flag())
-	_place(r, 0.0)
-	return r
 
 
 var _flag_mat: StandardMaterial3D
@@ -469,8 +484,8 @@ func sees_player(r: Dictionary) -> bool:
 	return world.raycast(player_eye, to.normalized(), maxf(0.0, to.length() - 0.7)).is_empty()
 
 
-func _spawn_on(type: String, curve: Curve3D, attack_point, speed_mul: float) -> Dictionary:
-	var m = _build(type)
+func _spawn_on(type: String, curve: Curve3D, attack_point, speed_mul: float, look := {}) -> Dictionary:
+	var m = _build(type, look)
 	var base: float = {"normal": randf_range(6.5, 8.8), "duo": randf_range(5.8, 7.0), "wheelie": randf_range(11, 13), "boss": randf_range(4.8, 5.6)}[type]
 	var spheres = DRIVER_SPHERES.duplicate()
 	if type == "duo":
@@ -491,7 +506,8 @@ func _spawn_on(type: String, curve: Curve3D, attack_point, speed_mul: float) -> 
 		Winter.light_actor(r.root)
 	_place(r, 0.0)
 	list.append(r)
-	if type == "boss":
+	Coop.tell_spawn(r)
+	if type == "boss" and not Net.is_guest():
 		effects.bubble(r.root, Vector3(0, 2.9, 0), Config.BOSS_SHOUTS.pick_random(), false, 2.2)
 	return r
 
@@ -590,19 +606,14 @@ func step(dt: float, diff: Dictionary, elapsed: float) -> void:
 			r.windup -= dt
 			if r.windup <= 0.0:
 				_release_knife(r)
+		r.v = speed
 		r.dist += speed * dt
 		if r.dist >= r.len:
 			r.root.queue_free()
 			list.remove_at(i)
 			continue
 		_place(r, dt)
-		var w = (speed / 0.33) * dt
-		for wn in ["Bike_WheelFront", "Bike_WheelRear"]:
-			var wheel = (r.bike as Node3D).find_child(wn, true, false) as Node3D
-			if wheel:
-				wheel.rotate_object_local(Vector3(0, 0, 1), -w)
-		for a in r.anims:
-			RiderAnim.ride(a, speed)
+		_turn_wheels(r, speed, dt)
 		var dist: float = (r.root as Node3D).position.distance_to(player_eye)
 		r.shout_timer -= dt
 		if r.shout_timer <= 0:
@@ -622,6 +633,44 @@ func step(dt: float, diff: Dictionary, elapsed: float) -> void:
 			if dist < 35:
 				Sfx.bell(clampf((r.root.position.x - player_eye.x) / 20.0, -1, 1))
 	_update_knives(dt)
+
+
+func _turn_wheels(r: Dictionary, speed: float, dt: float) -> void:
+	var w = (speed / 0.33) * dt
+	for wn in ["Bike_WheelFront", "Bike_WheelRear"]:
+		var wheel = (r.bike as Node3D).find_child(wn, true, false) as Node3D
+		if wheel:
+			wheel.rotate_object_local(Vector3(0, 0, 1), -w)
+	for a in r.anims:
+		RiderAnim.ride(a, speed)
+
+
+## Co-op guest: everybody rides on along the path the host gave them, drawn towards where the host last said they were
+## (r.net, r.v: Coop).
+func mirror_step(dt: float) -> void:
+	for i in range(list.size() - 1, -1, -1):
+		var r: Dictionary = list[i]
+		if r.get("windup", 0.0) > 0.0:
+			r.windup -= dt
+		var speed: float = r.get("v", r.speed)
+		var was: float = r.dist
+		r.net = r.get("net", r.dist) + speed * dt
+		r.dist += speed * dt
+		r.dist = maxf(was, r.dist + (r.net - r.dist) * minf(1.0, dt * 6.0))
+		if r.dist >= r.len:
+			r.root.queue_free()
+			list.remove_at(i)
+			continue
+		_place(r, dt)
+		_turn_wheels(r, speed, dt)
+	_update_knives(dt)
+
+
+func by_id(id: int) -> Dictionary:
+	for r in list:
+		if r.id == id:
+			return r
+	return {}
 
 
 # ------------------------------------------------------------ hit tests
@@ -678,6 +727,7 @@ func damage(r: Dictionary, amount: float, dir: Vector3, power: float, shout := t
 		if r.type == "boss":
 			lines.append("Mijn speaker!")
 		effects.bubble(r.root, Vector3(0, 2.9, 0), lines.pick_random(), false, 1.2)
+		Net.event(["ouch", r.id])
 		for a in r.anims:
 			RiderAnim.react(a, "Shock")
 		return false
@@ -696,6 +746,11 @@ func freeze(r: Dictionary, point: Vector3, col: Color, scoop: Node3D) -> void:
 	if r.get("freeze", 0.0) <= 0.0 and r.hp > 0.5:   # don't shout when this scoop knocks him off anyway
 		effects.bubble(r.root, Vector3(0, 2.9, 0), FREEZE_SHOUTS.pick_random(), false, 1.2)
 	r.freeze = 1.4
+	Net.event(["scoop", r.id, (r.model as Node3D).to_local(point), col])
+	stick(r, point, scoop)
+
+
+func stick(r: Dictionary, point: Vector3, scoop: Node3D) -> void:
 	var stuck: Array = r.get("stuck", [])
 	if stuck.size() >= 5:
 		scoop.queue_free()
@@ -711,6 +766,13 @@ func freeze(r: Dictionary, point: Vector3, col: Color, scoop: Node3D) -> void:
 const HANG := 0.65   # riders (and their hair) fall at reduced gravity: a long, flailing flight
 
 func knock_off(r: Dictionary, dir: Vector3, power := 6.0, explode := false) -> void:
+	Net.event(["off", r.id, dir, power, explode, bowl_chain, plunge])
+	Net.quiet += 1
+	_knock_off(r, dir, power, explode)
+	Net.quiet -= 1
+
+
+func _knock_off(r: Dictionary, dir: Vector3, power: float, explode: bool) -> void:
 	r.alive = false
 	var model: Node3D = r.model
 	var root: Node3D = r.root
@@ -802,6 +864,8 @@ func start_windup(r: Dictionary, accurate: bool) -> void:
 	r.windup_accurate = accurate
 	r.thrown = true
 	r.knife_cooldown = randf_range(3, 5) + settings.windup
+	r.target = Coop.pick_target()
+	Net.event(["windup", r.id, settings.windup, r.target])
 	effects.bubble(r.root, Vector3(0, 2.7, 0), "!", true, settings.windup + 0.15)
 	Sfx.warn()
 	if not r.anims.is_empty():
@@ -811,6 +875,7 @@ func start_windup(r: Dictionary, accurate: bool) -> void:
 func _release_knife(r: Dictionary) -> void:
 	r.windup = 0.0
 	var thrown := can_throw(r)
+	Net.event(["throw", r.id, thrown])
 	if not r.anims.is_empty():
 		RiderAnim.throw(r.anims[0], thrown)
 	if not thrown:   # rode out of your aim or behind something while winding up: no throw
@@ -821,7 +886,8 @@ func _release_knife(r: Dictionary) -> void:
 
 func throw_knife(r: Dictionary, accurate: bool) -> void:
 	var from: Vector3 = (r.model as Node3D).global_transform * Vector3(0.25, 1.4, -0.25)
-	var target = player_eye
+	var who: int = r.get("target", 0)
+	var target = Coop.eye_of(who, player_eye)
 	# lead a walking player: where will they be when the knife arrives?
 	target += player_vel * clampf(from.distance_to(target) / 12.0, 1.1, 2.2)
 	if accurate:
@@ -830,17 +896,24 @@ func throw_knife(r: Dictionary, accurate: bool) -> void:
 		target += Vector3(randf_range(-1, 1), randf_range(0.2, 1.4), 0).normalized() * randf_range(1.1, 1.9)
 	var T = clampf(from.distance_to(target) / 12.0, 1.1, 2.2)  # a bit slower: time to react
 	var vel = (target - from) / T + Vector3(0, 0.5 * Config.GRAVITY * T, 0)
-	var mesh: Node3D = _knife_tpl.duplicate()
-	add_child(mesh)
-	mesh.global_position = from
-	mesh.look_at(target, Vector3.UP)
-	mesh.rotate_object_local(Vector3.UP, PI / 2)
-	knives.append({"mesh": mesh, "vel": vel, "age": 0.0, "spin": randf_range(14, 20)})
+	_next_knife += 1
+	add_knife(_next_knife, from, vel, target, who)
+	Net.event(["knife", _next_knife, from, vel, target, who])
 	r.thrown = true
 	r.knife_cooldown = randf_range(3, 5)
 	_throw_cd = throw_gap
 	effects.bubble(r.root, Vector3(0, 2.6, 0), Config.THROW_SHOUTS.pick_random(), true, 1.3)
 	Sfx.whoosh()
+
+
+## who: the player it is meant for (co-op).
+func add_knife(id: int, from: Vector3, vel: Vector3, target: Vector3, who: int) -> void:
+	var mesh: Node3D = _knife_tpl.duplicate()
+	add_child(mesh)
+	mesh.global_position = from
+	mesh.look_at(target, Vector3.UP)
+	mesh.rotate_object_local(Vector3.UP, PI / 2)
+	knives.append({"id": id, "mesh": mesh, "vel": vel, "age": 0.0, "spin": randf_range(14, 20), "who": who})
 
 
 func retaliate() -> void:
@@ -867,17 +940,27 @@ func raycast_knives(origin: Vector3, dir: Vector3, max_dist := 300.0) -> Array:
 
 
 func destroy_knife(k: Dictionary) -> void:
+	Net.event(["knife-", k.id])
+	Net.quiet += 1
 	var mesh: Node3D = k.mesh
 	effects.puff(mesh.global_position, Color("fff0c0"), 4, 0.3)
 	effects.add_debris(mesh, mesh.global_position, k.vel * -0.3 + Vector3(randf_range(-2, 2), 5, randf_range(-2, 2)),
 		Vector3(randf_range(-20, 20), randf_range(-20, 20), 0), {"radius": 0.05, "life": 2.0})
 	knives.erase(k)
+	Net.quiet -= 1
 
 
 func _update_knives(dt: float) -> void:
+	Net.quiet += 1   # the knives fly on every screen by themselves
+	_fly_knives(dt)
+	Net.quiet -= 1
+
+
+func _fly_knives(dt: float) -> void:
 	for i in range(knives.size() - 1, -1, -1):
 		var k: Dictionary = knives[i]
 		var mesh: Node3D = k.mesh
+		var eye := Coop.eye_of(k.who, player_eye)
 		k.age += dt
 		k.vel.y -= Config.GRAVITY * dt
 		var step: Vector3 = k.vel * dt
@@ -891,14 +974,15 @@ func _update_knives(dt: float) -> void:
 				continue
 		mesh.global_position += step
 		mesh.rotate_object_local(Vector3(0, 0, 1), -k.spin * dt)
-		if mesh.global_position.distance_to(player_eye) < 0.6:
+		if mesh.global_position.distance_to(eye) < 0.6:
 			var v: Vector3 = k.vel
 			mesh.queue_free()
 			knives.remove_at(i)
-			player_hit.emit(v)
+			if k.who == Net.me:   # co-op: everybody watches their own knives, so lag never stabs you
+				player_hit.emit(v)
 			continue
 		var flat_v := Vector3(k.vel.x, 0, k.vel.z).normalized()
-		var past: float = (mesh.global_position - player_eye).dot(flat_v)  # > 0 once it flew past the player
+		var past: float = (mesh.global_position - eye).dot(flat_v)  # > 0 once it flew past the player
 		if mesh.global_position.y < 0.05 or k.age > 4 or past > 3.0:
 			if past > -1.0:
 				Sfx.clank()
@@ -912,9 +996,9 @@ func threats() -> Array:
 	var out = []
 	for k in knives:
 		var p: Vector3 = (k.mesh as Node3D).global_position
-		out.append({"pos": p, "kind": "knife", "urgency": clampf(1.0 - p.distance_to(player_eye) / 30.0, 0.0, 1.0)})
+		out.append({"pos": p, "kind": "knife" if k.who == Net.me else "mate", "urgency": clampf(1.0 - p.distance_to(player_eye) / 30.0, 0.0, 1.0)})
 	for r in list:
-		if r.alive and r.get("windup", 0.0) > 0.0:
+		if r.alive and r.get("windup", 0.0) > 0.0 and r.get("target", 0) == Net.me:
 			var p: Vector3 = (r.model as Node3D).global_transform * Vector3(0.0, 2.2, 0.0)
 			out.append({"pos": p, "kind": "windup", "urgency": 1.0 - r.windup / maxf(0.01, r.windup_total)})
 	return out

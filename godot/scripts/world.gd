@@ -11,6 +11,8 @@ var ijsje: Node3D
 var parasols: Array = []
 var sun: DirectionalLight3D
 var _dusk_tween: Tween
+var home_seat := Vector3.ZERO   # the first player's seat; `seat` is yours
+var ijsje_at := Vector3(-0.38, -0.445, -0.55)   # on your table, from your eye (co-op: another table)
 var _ijs_init := {}
 var ijsje_fall := {}
 var _ijs_bits: Array = []
@@ -599,10 +601,19 @@ func _sit_at(m: Node3D) -> void:
 	if eye_node:
 		eye = (eye_node as Node3D).global_position
 	seat = eye
+	home_seat = eye
 	parasols.clear()
 	for pn in m.find_children("*Parasol*", "Node3D", true, false):
 		if (pn as Node3D).global_position.distance_to(Vector3(eye.x, 0, eye.z)) < 6.0:
 			parasols.append(pn)
+
+
+## Co-op: take place number `slot` (1 = the seat you have when you play alone).
+func take_seat(slot: int) -> void:
+	var s: Array = Config.seat(slot)
+	seat = home_seat + s[0]
+	ijsje_at = s[1]
+	eye = seat
 
 
 ## Late-afternoon light: a low warm sun (SUN_ELEVATION degrees above the horizon, from each map's own
@@ -710,6 +721,7 @@ func raycast(origin: Vector3, dir: Vector3, far: float) -> Dictionary:
 
 ## The waiter folds the terrace parasols so you can look up at the boss (and opens them again later).
 func fold_parasol(folded: bool) -> void:
+	Net.tap(self, "fold_parasol", [folded])
 	var target = Vector3(0.1, 1.0, 0.1) if folded else Vector3.ONE
 	for p in parasols:
 		if (p as Node3D).scale.is_equal_approx(target):
@@ -719,6 +731,7 @@ func fold_parasol(folded: bool) -> void:
 
 ## Evening falls for the fireworks show (and lifts again for the next round).
 func set_dusk(on: bool, secs := 1.5, depth := 1.0) -> void:
+	Net.tap(self, "set_dusk", [on, secs, depth])
 	if _dusk_tween:
 		_dusk_tween.kill()
 	_dusk_tween = create_tween().set_parallel()
@@ -802,7 +815,7 @@ func hold_ijsje(holder: Node3D) -> void:
 	else:
 		if ijsje.get_parent() != self:
 			ijsje.reparent(self, false)
-		ijsje.position = seat + Vector3(-0.38, -0.445, -0.55)   # on your table
+		ijsje.position = seat + ijsje_at
 	ijsje.basis = _ijs_init.basis.scaled(Vector3.ONE * (0.7 if holder else 1.0))
 
 
@@ -822,6 +835,7 @@ func knock_over_ijsje(from_dir: Vector3) -> void:
 
 
 func reset_ijsje() -> void:
+	Net.tap(self, "reset_ijsje", [])
 	ijsje.basis = _ijs_init.basis
 	for p in _ijs_init.parts:
 		var n: Node3D = p.node

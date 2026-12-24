@@ -15,6 +15,10 @@ npm run dev
 
 Besturing: muis/trackpad richten (op mobiel: slepen om te kijken, tikken om te schieten), klik om te schieten, rechtermuisknop of Shift om in te zoomen (sniper), 1–5 of scrollen om van wapen te wisselen (de IJSMACHINE vuurt zolang je de knop vasthoudt), R om te herladen, Esc voor pauze, B of spatie voor bullet time, M voor muziek aan/uit. Lukt pointer lock niet, dan richt je met de cursor en draait de camera mee als je naar de rand van het scherm gaat.
 
+## Co-op
+
+In de Godot-versie knal je met maximaal 4 spelers op één terras, ieder op z'n eigen telefoon, tablet of laptop: CO-OP → NIEUWE KAMER, en de rest scant de QR-code, opent de link of typt de code van vier letters. Alle vijf de pleinen en de eindbazen doen mee; de campagne is (nog) alleen voor jezelf. Hoe het werkt staat in [godot/README.md](godot/README.md#co-op).
+
 ## Modellen opnieuw bouwen
 
 ```bash

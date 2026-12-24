@@ -31,7 +31,19 @@ RUN cp -r website/. /out/ \
  && mkdir -p /out/audio && cp public/audio/fatbike-flow.mp3 /out/audio/ \
  && python3 scripts/promo/presskit.py /out/perskit.zip
 
+# The co-op relay's only dependency (server/): plain JavaScript, so it can be copied to the Alpine image below.
+FROM node:22-alpine AS coop
+WORKDIR /opt/coop
+COPY server/package.json server/package-lock.json ./
+RUN npm ci --omit=dev
+COPY server/relay.js ./
+
+# nginx for the site and the game, with the co-op relay next to it (docker/90-coop.sh, /coop in nginx.conf)
 FROM nginx:alpine
+RUN apk add --no-cache nodejs
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY docker/90-coop.sh /docker-entrypoint.d/90-coop.sh
+RUN chmod +x /docker-entrypoint.d/90-coop.sh
+COPY --from=coop /opt/coop /opt/coop
 COPY --from=build /out /usr/share/nginx/html
 EXPOSE 80

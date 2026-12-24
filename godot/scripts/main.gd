@@ -53,6 +53,9 @@ var _post_mat: ShaderMaterial
 var _bt_was := false
 var _wave := -1.0
 var _post_t := 0.0
+var _overlay := false    # co-op: the pause menu is up while the game goes on
+var _was_host := false
+var _map_t := 0.0        # co-op lobby: load the host's square once they stop browsing
 
 
 func _ready() -> void:
@@ -115,10 +118,21 @@ func _ready() -> void:
 	hud.option_changed.connect(_on_option)
 	hud.music_toggle.connect(func(): Sfx.toggle_mute())
 	hud.save_name.connect(_save_name)
+	hud.coop_pressed.connect(_open_coop)
+	hud.coop_host.connect(func(nm): _coop_connect(nm, ""))
+	hud.coop_join.connect(_coop_join)
+	hud.coop_share.connect(_share_link)
+	Net.lobby_changed.connect(_on_lobby)
+	Net.failed.connect(_on_net_failed)
+	Net.received.connect(_on_net_message)
+	game.coop.start_wanted.connect(_on_start_wanted)
+	game.coop.team_changed.connect(hud.set_team)
 
 	Sfx.set_intensity("title")
 	Sfx.start_music()
 	show_title()
+	if Net.invited_to() != "":
+		_open_coop()
 	_parse_auto_args()
 	if OS.is_debug_build() and not _auto.has("shot"):
 		_add_fps_label()
@@ -161,7 +175,7 @@ const FIRE_STEER := 10.0    # px the VUUR finger must slide before it also steer
 ## fires at that spot. Deltas come from our own last position per finger: the web build's
 ## ScreenDrag.relative is wrong as soon as two fingers are down.
 func _input(e: InputEvent) -> void:
-	if not touch or mode != "playing":
+	if not touch or mode != "playing" or _overlay:
 		return
 	if e is InputEventScreenTouch:
 		get_viewport().set_input_as_handled()
@@ -232,6 +246,7 @@ func _release_fingers() -> void:
 
 func show_title() -> void:
 	mode = "title"
+	_overlay = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	hud.show_game(false)
 	hud.show_pause(false)
@@ -244,12 +259,14 @@ func show_title() -> void:
 	game.phase = ""
 	game.view_yaw = 0.0
 	adventure = false
+	game.coop.party.clear()
+	game.coop.begin()
 	if Config.map_id != settings.map or world.is_adventure():   # back from the adventure
 		Config.use_map(settings.map)
 		riders.clear()
 		effects.water = []
 		world.load_map()
-	world.eye = world.seat
+	world.take_seat(1)
 	world.hold_ijsje(null)
 	riders.player_eye = world.eye
 	hud.title_scores(_load_scores(), _mode_label())
@@ -270,6 +287,14 @@ func _choose_mode(adv: bool) -> void:
 
 ## MENU from the pause or end screen: back to the options of the mode you were playing.
 func _back_to_menu() -> void:
+	if Net.active():
+		if mode == "ended":   # another round? back to the room
+			show_title()
+			_on_lobby()
+		else:
+			_leave_room()
+			_open_coop()
+		return
 	var adv := adventure
 	show_title()
 	_choose_mode(adv)
@@ -277,6 +302,10 @@ func _back_to_menu() -> void:
 
 func _back_home() -> void:
 	adventure = false
+	if Net.active() or Net.connecting():
+		_leave_room()
+		_open_coop()
+		return
 	Sfx.click()
 	hud.show_home()
 
@@ -289,6 +318,9 @@ func start_game() -> void:
 	inp.yaw = 0.0
 	inp.pitch = -0.05
 	inp.zoom_toggle = false
+	_overlay = false
+	if Net.is_host():
+		game.coop.launch(settings)
 	game.reset(settings.round_time, settings.level, settings.boss, adventure)
 	mode = "playing"
 	if not touch:
@@ -296,6 +328,12 @@ func start_game() -> void:
 
 
 func pause() -> void:
+	if Net.active():   # the others play on
+		_overlay = true
+		_release_fingers()
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		hud.show_pause(true, true)
+		return
 	game.bullet_cam.finish()
 	mode = "paused"
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -304,21 +342,137 @@ func pause() -> void:
 
 func resume() -> void:
 	hud.show_pause(false)
+	_overlay = false
 	mode = "playing"
 	if not touch:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+# ------------------------------------------------------------ co-op: the room
+
+func _open_coop(status := "") -> void:
+	adventure = false
+	hud.show_coop(_player_name(), Net.invited_to(), status)
+
+
+## Your name from last time, or something to laugh about.
+func _player_name() -> String:
+	var cfg = ConfigFile.new()
+	cfg.load(SETTINGS_FILE)
+	if Net.my_name == "":
+		Net.my_name = cfg.get_value("coop", "name", Net.NAMES.pick_random())
+	return Net.my_name
+
+
+func _coop_connect(nm: String, room: String) -> void:
+	Sfx.click()
+	Net.my_name = nm.strip_edges() if nm.strip_edges() != "" else Net.NAMES.pick_random()
+	var cfg = ConfigFile.new()
+	cfg.load(SETTINGS_FILE)
+	cfg.set_value("coop", "name", Net.my_name)
+	cfg.save(SETTINGS_FILE)
+	hud.coop_status("Kamer openen..." if room == "" else "Naar kamer %s..." % room, true)
+	Net.connect_to(room)
+
+
+func _coop_join(nm: String, room: String) -> void:
+	room = Net.clean_code(room)
+	if room.length() < 4:
+		hud.coop_status("Vul de code van vier letters in die bij de host op het scherm staat.")
+		return
+	_coop_connect(nm, room)
+
+
+func _on_lobby() -> void:
+	if not Net.active():
+		return
+	_was_host = Net.is_host()
+	if Net.is_host():
+		Net.send(0, ["settings", settings])
+	if mode == "title":
+		hud.show_lobby(Net.code, Net.join_link(), Net.players, Net.me, Net.is_host())
+		hud.sync_options(settings)
+
+
+func _leave_room() -> void:
+	Net.close()
+	game.coop.stop()
+	_load_settings()   # a guest had the host's options
+	show_title()
+
+
+func _on_net_failed(why: String) -> void:
+	if mode == "playing" and _was_host:   # carry on alone
+		game.coop.stop()
+		effects.popup_screen(why.to_upper(), "bad", 0.5, 0.3, 2.5)
+		if _overlay:
+			_overlay = false
+			pause()
+		return
+	game.coop.stop()
+	if mode == "ended" and _was_host:
+		return
+	_load_settings()
+	show_title()
+	_open_coop(why)
+
+
+func _on_net_message(from: int, m: Array) -> void:
+	if m[0] == "settings" and from == 1 and Net.is_guest() and m.size() > 1 and m[1] is Dictionary:
+		_take_settings(m[1])
+		if mode == "title":
+			hud.sync_options(settings)
+			_map_t = 0.8
+
+
+## The host's options (they stay out of your own settings file).
+func _take_settings(s: Dictionary) -> void:
+	if s.get("round_time") in Config.ROUND_OPTIONS and Config.LEVELS.has(s.get("level")) and Config.MAPS.has(s.get("map")):
+		settings = {"round_time": s.round_time, "level": s.level, "boss": bool(s.get("boss", true)), "map": s.map}
+
+
+func _load_square() -> void:
+	if Config.map_id != settings.map:
+		Config.use_map(settings.map)
+		riders.clear()
+		world.load_map()
+
+
+func _on_start_wanted(s: Dictionary) -> void:
+	_take_settings(s)
+	adventure = false
+	_map_t = 0.0
+	_load_square()
+	_auto.t = 0.0
+	_auto.erase("coop_join")
+	start_game()
+
+
+func _share_link() -> void:
+	var link := Net.join_link()
+	Sfx.click()
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("(function(){var d={title:'Fatbike Sniper',text:'Kom knallen op het terras! Code %s',url:'%s'};var c=function(){if(navigator.clipboard)navigator.clipboard.writeText(d.url)};if(navigator.share&&matchMedia('(pointer:coarse)').matches)navigator.share(d).catch(c);else c();})()" % [Net.code, link], true)
+	else:
+		DisplayServer.clipboard_set("Kom knallen op het terras! Code %s: %s" % [Net.code, link])
+	hud.shared("GEKOPIEERD!")
+
+
 func _on_ended(reason: String, score: int, stats: Dictionary) -> void:
 	mode = "ended"
+	_overlay = false
+	hud.show_pause(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	last_score = {"score": score}
+	var team: Array = game.coop.team() if Net.active() else []
 	await get_tree().create_timer(1.3).timeout
+	if mode != "ended":   # the host was quick, or you left
+		return
 	hud.show_game(false)
 	var list = _load_scores()
 	var qualifies = score > 0 and (list.size() < 10 or score > list[list.size() - 1].score)
 	var scale: float = 2.2 if adventure else {60: 1.0, 180: 2.2, 300: 3.2}.get(int(settings.round_time), 1.0)
-	hud.show_end(reason, _rank(score / scale), _mode_label(), score, stats, qualifies)
+	hud.show_end(reason, _rank(score / scale), _mode_label(), score, stats, qualifies, team, Net.is_guest())
 	hud.show_end_scores(list)
 
 
@@ -333,7 +487,7 @@ func _rank(score: float) -> String:
 func _mode_label() -> String:
 	if adventure:
 		return "CAMPAGNE · %s%s" % [Config.LEVELS[settings.level].label, "" if settings.boss else " · zonder eindbaas"]
-	return "%s · %d min · %s%s" % [Config.MAP.label, settings.round_time / 60, Config.LEVELS[settings.level].label, "" if settings.boss else " · zonder eindbaas"]
+	return ("CO-OP · " if Net.active() else "") + "%s · %d min · %s%s" % [Config.MAP.label, settings.round_time / 60, Config.LEVELS[settings.level].label, "" if settings.boss else " · zonder eindbaas"]
 
 
 func _on_option(key: String, value) -> void:
@@ -343,6 +497,8 @@ func _on_option(key: String, value) -> void:
 		world.load_map()
 	settings[key] = value
 	_save_settings()
+	if Net.is_host():
+		Net.send(0, ["settings", settings])
 	Sfx.click()
 	hud.sync_options(settings)
 	hud.title_scores(_load_scores(), _mode_label())
@@ -356,7 +512,7 @@ func _mode_key() -> String:
 	if adventure:
 		return "adventure_%s%s" % [settings.level, "" if settings.boss else "_noboss"]
 	var prefix = "" if settings.map == "pleintje" else settings.map + "_"
-	return "%s%d_%s%s" % [prefix, settings.round_time, settings.level, "" if settings.boss else "_noboss"]
+	return "%s%d_%s%s%s" % [prefix, settings.round_time, settings.level, "" if settings.boss else "_noboss", "_coop" if Net.active() else ""]
 
 
 func _load_scores() -> Array:
@@ -425,12 +581,15 @@ func _unhandled_input(e: InputEvent) -> void:
 			var fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if fs else DisplayServer.WINDOW_MODE_FULLSCREEN)
 		if e.keycode == KEY_ESCAPE and mode == "playing":
-			pause()
+			if _overlay:
+				resume()
+			else:
+				pause()
 		elif e.keycode == KEY_ESCAPE and mode == "title" and hud.on_sub_page():
 			_back_home()
 	elif e is InputEventKey and not e.pressed:
 		inp.keys_down.erase(e.keycode)
-	if mode != "playing":
+	if mode != "playing" or _overlay:
 		return
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var s = Config.MOUSE_SENS * inp.sens_scale
@@ -487,8 +646,13 @@ func _process(delta: float) -> void:
 		camera.rotation = Vector3(-0.08 + sin(demo_t * 0.15) * 0.05, sin(demo_t * 0.12) * 0.6, 0)
 		weapons.root.visible = false
 	elif mode == "playing":
-		if touch and inp.keys_pressed.has(KEY_ESCAPE):
+		if touch and inp.keys_pressed.has(KEY_ESCAPE) and not _overlay:
 			pause()
+		if _overlay:   # hands off the gun
+			inp.fire_down = false
+			inp.aim_held = false
+			inp.keys_down.clear()
+			inp.end_frame()
 	if mode != "playing" and not _fingers.is_empty():
 		_release_fingers()
 	hud.game_dim(flying)
@@ -517,6 +681,12 @@ func _process(delta: float) -> void:
 		game.market.step(wdt)
 	inp.end_frame()
 	_auto_step(dt)
+	if _map_t > 0.0:
+		_map_t -= dt
+		if _map_t <= 0.0 and mode == "title":
+			_load_square()
+	game.coop.frame(delta)
+	Net.flush()
 
 
 ## Debug: walk the current rail (and every scripted rider path on it) with a small upright capsule and print
@@ -578,7 +748,11 @@ func _path_check() -> void:
 func _screen_threats() -> Array:
 	var out = []
 	var vs := get_viewport().get_visible_rect().size
-	for th in riders.threats() + game.boss.threats():
+	var boss_threats: Array = game.boss.threats()
+	if Net.live and game.coop.boss_after != Net.me:   # he's after somebody else
+		for th in boss_threats:
+			th.kind = "mate"
+	for th in riders.threats() + boss_threats:
 		var behind := camera.is_position_behind(th.pos)
 		var sp := camera.unproject_position(th.pos)
 		if behind:
@@ -674,6 +848,12 @@ func _parse_auto_args() -> void:
 			settings.map = a.substr(6)
 		elif a.begins_with("--level="):   # easy | normal | hard | chill
 			settings.level = a.substr(8)
+		elif a.begins_with("--coop-host"):   # open a room and start when it has this many players: --coop-host=2
+			_auto.coop = int(a.substr(12)) if a.length() > 12 else 2
+		elif a.begins_with("--coop-join="):
+			_auto.coop_join = a.substr(12)
+		elif a == "--coop-again":   # host: 3 s after a round, another one
+			_auto.again = 0.0
 		elif a.begins_with("--rider="):   # every fatbiker is this variant (V01 ... V12)
 			riders.force_variant = a.substr(8)
 		elif a.begins_with("--weapon="):   # start with this weapon (1 = katapult ... 5 = ijsmachine)
@@ -695,6 +875,11 @@ func _parse_auto_args() -> void:
 	if _auto.has("shot"):
 		_auto.t = 0.0
 		_auto.wait = _auto.get("wait", 6.0)
+		if _auto.has("coop") or _auto.has("coop_join"):
+			Net.my_name = "Host" if _auto.has("coop") else "Gast"
+			_load_square()
+			Net.connect_to(_auto.get("coop_join", ""))
+			return
 		if _auto.get("play", false) or _auto.get("boss", false) or _auto.has("phase") or _auto.get("still", false):
 			start_game()
 
@@ -702,7 +887,22 @@ func _parse_auto_args() -> void:
 func _auto_step(dt: float) -> void:
 	if not _auto.has("shot"):
 		return
+	if (_auto.has("coop") or _auto.has("coop_join")) and mode == "title":
+		_auto.t = 0.0   # the clock starts with the round
 	_auto.t += dt
+	if _auto.has("coop") and Net.is_host():
+		if not _auto.has("coop_said"):
+			_auto.coop_said = true
+			print("[coop] room ", Net.code)
+		if mode == "title" and Net.players.size() >= _auto.coop:
+			_auto.erase("coop")
+			_auto.t = 0.0
+			start_game()
+	if _auto.has("again") and mode == "ended":
+		_auto.again += dt
+		if _auto.again > 3.0:
+			_auto.erase("again")
+			start_game()
 	if _auto.has("weapon") and mode == "playing" and game.state == "playing":
 		weapons.select(_auto.weapon, true)
 		_auto.erase("weapon")
@@ -792,6 +992,8 @@ func _auto_step(dt: float) -> void:
 			_auto.calls = 0
 	if _auto.get("god", false) and mode == "playing":
 		game.hearts = maxi(game.hearts, 2)
+		for id in Net.players:
+			Net.players[id].hearts = maxi(Net.players[id].hearts, 2)
 	if _auto.get("pathcheck", false) and game.rail and _auto.t > 1.0:
 		_auto.pathcheck = false
 		_path_check()

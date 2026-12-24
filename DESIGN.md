@@ -65,6 +65,12 @@ Richten is arcade: directe treffers, behalve bij de katapult, de bazooka en de i
 - Titelscherm → ronde van 60 s → eindscherm met statistieken (score, treffers, headshots, nauwkeurigheid, beste trickshot, grappige titel)
 - Highscores voorlopig lokaal; de code is zo opgezet dat er later een online leaderboard (Supabase/Firebase) achter kan
 
+## Co-op (Godot-versie)
+- Tot 4 spelers, ieder op z'n eigen scherm, naast elkaar op het terras; kamer met code, link of QR
+- Score is van het team, met per speler een eigen bijdrage. Ieder heeft z'n eigen hartjes: ijsje op = 12 seconden wachten op de ober. Pas als iedereen tegelijk zonder zit is de ronde voorbij
+- Meer spelers: meer fatbikers en een taaiere eindbaas (+60% per extra speler), die telkens iemand anders uitkiest
+- Alleen Klassiek; de campagne is solo
+
 ## Werkwijze — stap voor stap met check-ins
 1. Fatbiker + fatbike in Blender → renders ter goedkeuring
 2. Plein en terras in Blender → renders

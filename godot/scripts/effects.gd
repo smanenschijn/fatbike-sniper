@@ -2,6 +2,8 @@ class_name Effects
 extends Node3D
 ## Slapstick debris physics, billboard particles, light flashes and screen-space popups / speech bubbles.
 
+signal bubbled(target: Node3D, offset: Vector3, text: String, warn: bool, life: float)   # co-op: Coop passes it on
+
 var camera: Camera3D
 var popup_layer: Control
 var shake := 0.0
@@ -217,11 +219,14 @@ func water_level(p: Vector3):
 
 
 func splash(pos: Vector3) -> void:
+	Net.tap(self, "splash", [pos])
+	Net.quiet += 1
 	for i in 10:
 		_spawn("puff", Color(0.85, 0.95, 1.0, 0.9), randf_range(0.3, 0.6), pos + Vector3(randf_range(-0.4, 0.4), 0.1, randf_range(-0.4, 0.4)),
 			Vector3(randf_range(-1.5, 1.5), randf_range(3.5, 6.5), randf_range(-1.5, 1.5)), randf_range(0.6, 1.0), 1.6, 9.0, 0.6)
 	puff(pos + Vector3(0, 0.1, 0), Color(0.8, 0.9, 0.95, 0.8), 3 if ice else 6, 0.5 if ice else 0.8)
 	Sfx.play("knock_off", 0.0, 0.55)
+	Net.quiet -= 1
 
 
 func _update_debris(dt: float) -> void:
@@ -287,6 +292,7 @@ func _spawn(mat: String, col: Color, size: float, pos: Vector3, vel: Vector3, li
 
 
 func puff(pos: Vector3, col := Color("d8d0c0"), n := 5, size := 0.6) -> void:
+	Net.tap(self, "puff", [pos, col, n, size])
 	for i in n:
 		var c = col
 		c.a = 0.55
@@ -297,6 +303,7 @@ func puff(pos: Vector3, col := Color("d8d0c0"), n := 5, size := 0.6) -> void:
 
 ## A scoop of ice cream goes splat: blobs in its flavour and a little frosty cloud.
 func splat(pos: Vector3, col: Color, big := false) -> void:
+	Net.tap(self, "splat", [pos, col, big])
 	for i in (6 if big else 3):
 		var c := col
 		c.a = 0.95
@@ -343,6 +350,8 @@ func thruster(tip: Vector3, vel: Vector3, ground_y: float, power: float) -> void
 
 
 func explosion(pos: Vector3) -> void:
+	Net.tap(self, "explosion", [pos])
+	Net.quiet += 1
 	for i in 14:
 		_spawn("fire", Color("ffa030") if i % 3 else Color("fff0a0"), randf_range(1.2, 2.2),
 			pos + Vector3(randf_range(-0.6, 0.6), randf() * 1.2, randf_range(-0.6, 0.6)),
@@ -356,6 +365,7 @@ func explosion(pos: Vector3) -> void:
 	flash_light(pos + Vector3(0, 1, 0), Color("ff9a40"), 12.0, 0.35, 30.0)
 	popup_world(pos + Vector3(0, 2, 0), "BOEM!", "boem", 0.9)
 	add_shake(0.8)
+	Net.quiet -= 1
 
 
 # ------------------------------------------------------------ fireworks
@@ -365,9 +375,12 @@ const FIREWORK_COLORS := [Color("ff3b6b"), Color("ffd23f"), Color("35c2ff"), Col
 
 ## Launch a firework rocket from `from`; it bursts around height `burst_y` (kind: "ball" | "ring" | "willow").
 func firework(from: Vector3, burst_y: float, kind := "ball", col: Color = FIREWORK_COLORS.pick_random()) -> void:
+	Net.tap(self, "firework", [from, burst_y, kind, col])
+	Net.quiet += 1
 	var vel = Vector3(randf_range(-1.5, 1.5), sqrt(2.0 * 4.0 * maxf(1.0, burst_y - from.y)) , randf_range(-1.5, 1.5))
 	_fireworks.append({"pos": from, "vel": vel, "kind": kind, "col": col, "trail": 0.0})
 	Sfx.launch()
+	Net.quiet -= 1
 
 
 func _burst(pos: Vector3, kind: String, col: Color) -> void:
@@ -407,6 +420,7 @@ func _update_fireworks(dt: float) -> void:
 
 
 func stars(pos: Vector3) -> void:
+	Net.tap(self, "stars", [pos])
 	var nodes = []
 	for i in 5:
 		var mi = MeshInstance3D.new()
@@ -499,6 +513,7 @@ func _label(text: String, size: int, col: Color, outline := 8, ui := false) -> L
 
 
 func popup_world(pos: Vector3, text: String, cls := "", life := 1.0) -> void:
+	Net.tap(self, "popup_world", [pos, text, cls, life])
 	var size = 34
 	var col = Color.WHITE
 	match cls:
@@ -513,6 +528,7 @@ func popup_world(pos: Vector3, text: String, cls := "", life := 1.0) -> void:
 
 
 func popup_screen(text: String, cls := "", x := 0.5, y := 0.42, life := 1.0) -> void:
+	Net.tap(self, "popup_screen", [text, cls, x, y, life])
 	var size = 44
 	var col = Color.WHITE
 	match cls:
@@ -527,6 +543,8 @@ func popup_screen(text: String, cls := "", x := 0.5, y := 0.42, life := 1.0) -> 
 
 
 func bubble(target: Node3D, offset: Vector3, text: String, warn := false, life := 1.8) -> void:
+	if Net.live and Net.quiet == 0:
+		bubbled.emit(target, offset, text, warn, life)
 	var panel = PanelContainer.new()
 	var sb = StyleBoxFlat.new()
 	sb.bg_color = Color("e63946") if warn else Color.WHITE
@@ -584,6 +602,7 @@ func _update_popups(dt: float) -> void:
 
 
 func add_shake(a: float) -> void:
+	Net.tap(self, "add_shake", [a])
 	shake = minf(1.2, shake + a)
 
 
@@ -608,6 +627,7 @@ func clear() -> void:
 
 
 func step(dt: float) -> void:
+	Net.quiet += 1   # everybody sees their own debris land
 	if _warm > 0:
 		_warm_up()
 	_update_debris(dt)
@@ -615,3 +635,4 @@ func step(dt: float) -> void:
 	_update_fireworks(dt)
 	_update_popups(dt)
 	shake = maxf(0.0, shake - dt * 2.5)
+	Net.quiet -= 1
