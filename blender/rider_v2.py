@@ -5,10 +5,13 @@ Covers every option of the VARIANTS in build_riders.py (tops, bottoms, shoes, fa
 Same part names, pivots and pose as the classic builders, so the game keeps working. Variants opt in with v2=True.
 """
 import math
+import os
 import random
 
 import bpy
+import bmesh
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 import crowdkit as ck
 import lib
@@ -336,29 +339,61 @@ def build_leg(M, v, s):
 PRINTS = {
     'V01': ('ABIBAS', 'KONING', 'VAN HET PLEIN'),
     'V02': ('PATAT', 'MET', 'MAYO'),
-    'V03': ('SKATE OF NIET', None, None),
+    'V03': ('SKATE\nOF NIET', None, None),
     'V04': ('SPORTSCHOOL', 'BIJNA', 'ELKE DAG'),
     'V05': ('', None, None),
     'V06': ('NIJVERDAL', 'NO', 'STRESS'),
-    'V07': ('GOOD VIBES', None, None),
+    'V07': ('GOOD\nVIBES', None, None),
     'V08': ('ABIBAS', 'QUEEN', 'VAN DE WIJK'),
     'V09': ('', None, None),
-    'V10': ('FATBIKE GANG', 'RIJDEN', 'NIET TRAPPEN'),
+    'V10': ('FATBIKE\nGANG', 'RIJDEN', 'NIET TRAPPEN'),
     'V11': ('HAVERMELK', 'SLOW', 'LIVING'),
     'V12': ('ABIBAS', 'BRUH', None),
 }
 
 
-def _decal(name, body, size, target, centre, outward, up, mat, extrude=0.0025):
-    o = lib.text_mesh(name, body, size, rot=(0, 0, 0), mat=mat, extrude=extrude)
-    lib.bake(o)
-    x = up.cross(outward)
-    R = lib.basis(x, outward)
-    lib.orient_basis(o, R, centre + outward * 0.01)
+PRINT_FONT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'godot', 'assets', 'fonts', 'Bangers-Regular.ttf')
+
+
+def _decal(name, body, width, height, target, centre, outward, up, mat):
+    """A print on the fabric, as big as fits in width x height. One flat layer (an extruded one ends up with its
+    front and back in the same place and flickers), cut into a grid so that it follows the body."""
+    cu = bpy.data.curves.new(name, 'FONT')
+    cu.body, cu.size, cu.resolution_u = body, 1.0, 3
+    cu.font = bpy.data.fonts.load(PRINT_FONT, check_existing=True)
+    cu.align_x, cu.space_line = 'CENTER', 0.68
+    tmp = lib.link(bpy.data.objects.new(name + '_curve', cu))
+    bpy.context.view_layer.update()
+    me = bpy.data.meshes.new_from_object(tmp.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    bpy.data.objects.remove(tmp)
+    xs, ys = [q.co.x for q in me.vertices], [q.co.y for q in me.vertices]
+    w, h = max(xs) - min(xs), max(ys) - min(ys)
+    k = min(width / w, height / h)
+    me.transform(Matrix.Scale(k, 4) @ Matrix.Translation((-(max(xs) + min(xs)) / 2, -(max(ys) + min(ys)) / 2, 0)))
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    for i, size in ((0, w * k), (1, h * k)):
+        n = max(2, round(size / 0.018))
+        for j in range(1, n):
+            co, no = V((0, 0, 0)), V((0, 0, 0))
+            co[i], no[i] = size * (j / n - 0.5), 1.0
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=no)
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.clear()
+    me.materials.append(mat)
+    o = lib.link(bpy.data.objects.new(name, me))
+    lib.orient_basis(o, lib.basis(up.cross(outward), outward), centre + outward * 0.01)
     bpy.context.view_layer.update()
     o.data.transform(o.matrix_world)
     o.matrix_world = Matrix.Identity(4)
-    return ck.conform(o, target, 0.0035)
+    # printed straight on from the front: 'nearest point' would crumple the letters where the body bulges
+    bvh = BVHTree.FromObject(target, bpy.context.evaluated_depsgraph_get())
+    for q in o.data.vertices:
+        hit, no, _, _ = bvh.ray_cast(q.co + outward * 0.3, -outward)
+        if hit is not None:
+            q.co = hit + no * 0.004
+    return o
 
 
 def build_torso(M, v):
@@ -432,9 +467,10 @@ def build_torso(M, v):
         for i in range(3):
             pt, out = surf(0.9 - i * 0.07, 0.0)
             p.append(sphere('button', 0.009, pt + out * 0.004, M['button'], seg=10, rings=5))
-        pt, out = surf(0.72, -0.55)   # the little croc... a frikandel
-        p.append(capsule('frikandel', pt + up * 0.0 - V((0, 0.018, 0)), pt + V((0, 0.018, 0)), 0.006, 0.006, M['leaf'],
-                         seg=8, rings=4))
+        if not PRINTS.get(v['id'], ('',))[0]:   # not in the middle of a print
+            pt, out = surf(0.72, -0.55)   # the little croc... a frikandel
+            p.append(capsule('frikandel', pt + up * 0.0 - V((0, 0.018, 0)), pt + V((0, 0.018, 0)), 0.006, 0.006, M['leaf'],
+                             seg=8, rings=4))
     elif top == 'cardigan':
         # an open cardigan over a blouse, with buttons and a soft collar
         p.append(flat_strip('blouse', fr, body, 0.0, 0.04, 0.96, TR, width=0.055, height=0.005, n=14))
@@ -447,13 +483,14 @@ def build_torso(M, v):
     # prints
     chest_txt, back1, back2 = PRINTS.get(v['id'], ('', None, None))
     if chest_txt and top != 'cardigan':
-        cp, co = surf(0.66, -0.5 if top == 'tracksuit' else 0.0)
-        p.append(_decal('logo', chest_txt, 0.032 if top == 'tracksuit' else 0.036, torso, cp + (up * 0.0), co, up, TR))
+        track = top == 'tracksuit'   # beside the zip
+        cp, co = surf(0.66, -0.55 if track else 0.0)
+        p.append(_decal('logo', chest_txt, 0.115 if track else 0.28, 0.05 if track else 0.12, torso, cp, co, up, TR))
     if back1:
         bc, bo = surf(0.62, math.pi)
-        p.append(_decal('back_print', back1, 0.075, torso, bc + up * 0.04, bo, up, TR, extrude=0.003))
+        p.append(_decal('back_print', back1, 0.31, 0.105, torso, bc + up * 0.035, bo, up, TR))
         if back2:
-            p.append(_decal('back_print2', back2, 0.034, torso, bc - up * 0.035, bo, up, TR, extrude=0.003))
+            p.append(_decal('back_print2', back2, 0.29, 0.045, torso, bc - up * 0.055, bo, up, TR))
     if v.get('chain'):
         links = []
         for i in range(34):

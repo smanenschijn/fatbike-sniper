@@ -1,6 +1,6 @@
 extends Node3D
-## Close-ups of every rider (whole and head) or of every weapon in your hands.
-## Run: Godot --path godot res://tests/figure_view.tscn -- --out=/tmp/fig_ --what=riders|heads|weapons [--only=V01,V04] [--turn=-50]
+## Close-ups of every rider (whole and head) of every weapon in your hands, or of La Stoeris.
+## Run: Godot --path godot res://tests/figure_view.tscn -- --out=/tmp/fig_ --what=riders|heads|weapons|stoeris [--only=V01,V04] [--turn=-50]
 
 var _out := "/tmp/fig_"
 
@@ -51,6 +51,21 @@ func _ready() -> void:
 				wp.list[k].holder.visible = k == i
 			cam.fov = 60.0
 			await _snap("w%d" % (i + 1))
+	elif what == "stoeris":
+		var rd := Riders.new()
+		add_child(rd)
+		rd.setup(null, w.eye)
+		var ls := LaStoeris.new()
+		add_child(ls)
+		ls.setup(null, rd, null, w.eye)
+		ls.set_process(false)
+		ls.root.visible = true
+		for v in [["front", turn, 1.0], ["side", 0.0, 1.0], ["back", 70.0, 1.0], ["face", turn, 0.42]]:
+			ls.root.rotation.y = deg_to_rad(v[1])
+			cam.fov = 28.0
+			var at: Vector3 = ls.root.to_global(Vector3(-0.2, 1.55, 0) if v[2] == 1.0 else Vector3(0, 2.35, 0))
+			cam.look_at_from_position(at + Vector3(0, 0.5, 9.5) * v[2], at)
+			await _snap("ls_" + v[0])
 	else:
 		var rd := Riders.new()
 		add_child(rd)
