@@ -1,6 +1,6 @@
 class_name Mirror
 extends Node
-## A planar mirror in the ground (y = 0): a second camera under the floor, at reduced size, whose picture the ice
+## A planar mirror in the ground (y = 0, or the canal's water, lower): a second camera under the floor, at reduced size, whose picture the ice
 ## (ice.gdshader) and the wet paving (pbr_wet.gdshader) look up. One for the whole game: World.square decides who uses it.
 ## In the browser it steps down by itself when the computer can't keep up (_watch); without a mirror the shaders fall
 ## back on the sky's reflection. Phone browsers never get it.
@@ -13,12 +13,13 @@ var world: World
 var camera: Camera3D
 var mats: Array = []              # the ShaderMaterials that show it
 var on := false
+var plane_y := 0.0
 
 var _vp: SubViewport
 var _cam: Camera3D
 var _env: Environment
 var _tick := 0
-## Web: 0 = every frame, 1 = smaller and every third frame, 2 = off, 3 = the leaves on the trees off as well.
+## Web: 0 = every frame, 1 = smaller and every third frame, 2 = off, and the haze too, 3 = the leaves on the trees off as well.
 ## Static: what this computer can do stays known when the square changes.
 static var _level := 0
 const MIN_FPS := 30.0
@@ -32,8 +33,9 @@ func setup(w: World, cam: Camera3D) -> void:
 	camera = cam
 
 
-## Start mirroring in these materials ([] = stop).
-func use(p_mats: Array) -> void:
+## Start mirroring in these materials ([] = stop), which all lie at height y.
+func use(p_mats: Array, y := 0.0) -> void:
+	plane_y = y
 	for m in mats:
 		if is_instance_valid(m):
 			m.set_shader_parameter("mirror", 0.0)
@@ -110,8 +112,13 @@ func _watch(dt: float) -> void:
 	print("[web] %d fps: effects down to level %d" % [fps, _level])
 	if _level >= 2:
 		_set_on(false)
+		get_tree().set_group(World.HAZE, "visible", false)
 	if _level == 3:
 		get_tree().set_group(World.LEAVES, "visible", false)
+
+
+static func haze_ok() -> bool:
+	return _level < 2
 
 
 static func leaves_ok() -> bool:
@@ -139,7 +146,7 @@ func _process(dt: float) -> void:
 	_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	var gp := camera.global_position
 	var r := camera.global_rotation
-	_cam.global_position = Vector3(gp.x, -gp.y, gp.z)
+	_cam.global_position = Vector3(gp.x, 2.0 * plane_y - gp.y, gp.z)
 	_cam.rotation = Vector3(-r.x, r.y, -r.z)
 	_cam.fov = minf(camera.fov * 1.08, 120.0)
 	_env.background_energy_multiplier = world.env.background_energy_multiplier

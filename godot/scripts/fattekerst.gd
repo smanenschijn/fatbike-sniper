@@ -114,6 +114,7 @@ func _build_model() -> void:
 			var mat := m.surface_get_material(s) as BaseMaterial3D
 			if mat:
 				mat.vertex_color_use_as_albedo = true
+				Look.edge(mat)
 	root = Node3D.new()
 	add_child(root)
 	body = Node3D.new()

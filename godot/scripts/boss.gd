@@ -161,6 +161,7 @@ func _build_model() -> void:
 			var mat = mesh.surface_get_material(si) as BaseMaterial3D
 			if mat:
 				mat.vertex_color_use_as_albedo = true
+				Look.edge(mat)
 	for c in _capsules():
 		caps.append({"node": n[c[0]], "a": c[1], "b": c[2], "r": c[3], "part": c[4]})
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
