@@ -197,6 +197,7 @@ def score(total, c):
     # him
     m.add(c["tron"] - 0.1, drone(c["black"] - c["tron"] + 0.1, 34.65, 1.3))
     m.add(c["tron"] + 0.3, strings(c["roar"] - c["tron"] - 0.3, (739.99, 783.99), 0.55))
+    m.add(c["tron"] - 1.4, heartbeat(0.7))                 # in the dark
     m.add(c["tron"] + 0.35, heartbeat(0.9))
     m.add(c["step"], boom(1.6, 100, 26), 1.0)
     m.add(c["roar"], braam(34.65, c["black"] - c["roar"] + 0.3, 1.0))

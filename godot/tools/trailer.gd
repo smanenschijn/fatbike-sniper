@@ -163,7 +163,7 @@ func ride(pts: Array, speed: float, variant := "", type := "normal", head := 0.0
 func off(r: Dictionary, dir: Vector3, power := 8.0, boom := false) -> void:
 	if r.alive:
 		Sfx.hit(true)
-		main.effects.puff(at_head(r), Color("fff3d0"), 2, 0.22)
+		main.effects.puff(at_head(r), Color("fff3d0"), 2, 0.12)
 		riders.knock_off(r, dir, power, boom)
 
 
@@ -211,7 +211,7 @@ func _shot_bende() -> void:
 		ride([[-34, y], [-10, y], [24, y]], 7.4, vs[i], "wheelie" if i == 2 else "normal", 14.0 - (i / 4) * 3.0 - (i % 3) * 0.6)
 	slow = func(_x: float): return 0.55
 	view = func(x: float):
-		return [P(17.5 - x * 0.4, -4.9, 0.95), P(-14, -4.7, 1.2), 14.0]
+		return [P(17.5 - x * 0.4, -4.9, 1.05), P(-14, -4.7, 1.3), 7.0]
 
 
 ## Through your own eyes: the sniper comes up, the scope closes in, bang, and along with the bullet.
@@ -357,7 +357,7 @@ func _shot_wollahbi_looping() -> void:
 		return [tp + side * 11.0 + Vector3(0, -6.5, 0) - fw * (3.0 - x), extra.look, 56.0, 5.0]
 
 
-## Oude Markt: neon in the wet street.
+## Oude Markt: fairy lights at dusk.
 func _shot_markt_boem() -> void:
 	dur = 1.8
 	var rs := []
@@ -480,6 +480,7 @@ func _shot_tron() -> void:
 		world.env.fog_density = 0.02
 		world.env.glow_intensity = 1.0
 		world.sun.light_energy = 0.0
+		world.haze.visible = false   # no sun, no sunbeams
 		b._t += dt
 		b.state = "fight"
 		b._smoke_t = 1.0

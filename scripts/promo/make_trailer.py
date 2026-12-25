@@ -4,7 +4,7 @@
     python3 scripts/promo/make_trailer.py [out.mp4]
     python3 scripts/promo/make_trailer.py --sound     # only a new sound track under the existing picture
 
-30 seconds, 1920x1080 with 2.39:1 bars. The cuts sit on the bars of the music (92 BPM).
+30 seconds, 1920x1080 with 2.39:1 bars. From the first square on, the cuts sit on the bars of the music (92 BPM).
 """
 import subprocess
 import sys
@@ -28,26 +28,28 @@ TOTAL = 30.0
 DUCK, SPEECH = 0.13, 0.75      # the mix under the voice (its bass stays), and the voice itself
 ICE = (236, 240, 246)
 
-b = lambda n: n * BAR
+START = 9.13                        # the first square; everything after it runs on the bars
+b = lambda n: START + (n - 4) * BAR  # bar 4..8: the squares, bar 9: the big one
+FADE = (b(9) + 2.0, b(9) + 2.9)     # the finale fades to black
+TRON = 26.85                        # well after the title has been said: first the dark, then him
 # (start, shot, first second of the shot, sound volume); a shot lasts until the next one
 CUTS = [
-    (0, "ijsje", 0.0, 0.7), (b(1), "wiel", 0.1, 0.9), (b(1.5), "bende", 0.1, 0.8), (5.6, "sniper", 0.0, 1.0),
-    (9.03, "salto", 0.0, 0.8),
+    (0, "ijsje", 0.4, 0.7), (2.15, "wiel", 0.1, 0.9), (3.0, "bende", 0.0, 0.8), (4.45, "sniper", 0.1, 1.0),
+    (7.75, "salto", 0.0, 0.8),
     (b(4), "plein_shotgun", 0.1, 0.8), (b(4.5), "plein_langs", 0.1, 0.8),
     (b(5), "donut_markt", 0.1, 0.8), (b(5.5), "donut_boem", 0.05, 0.8),
     (b(6), "wollahbi_sprong", 0.15, 0.8), (b(6.5), "wollahbi_looping", 0.1, 0.8),
     (b(7), "markt_boem", 0.25, 0.8), (b(7.5), "markt_ijs", 0.1, 0.8),
     (b(8), "winter_sprong", 0.1, 0.8), (b(8.5), "winter_kegelen", 0.05, 0.8),
-    (b(9), "finale", 0.0, 1.0), (26.3, None, 0, 0), (26.6, "tron", 0.1, 1.0), (29.25, None, 0, 0),
+    (b(9), "finale", 0.0, 1.0), (FADE[1] + 0.05, None, 0, 0), (TRON, "tron", 0.1, 1.0), (TRON + 2.65, None, 0, 0),
 ]
 AT = {name: (t, t0) for t, name, t0, _ in CUTS if name}
-FADE = (b(9) + 1.75, b(9) + 2.75)          # the finale fades to black
 cue = lambda shot, s: AT[shot][0] + s - AT[shot][1]
-CUES = {"wheel": b(1), "gang": b(1.5), "aim": 5.6, "shot": cue("sniper", 1.6), "hit": cue("sniper", 2.33), "salto": 9.03,
-        "drop": b(4), "boom": b(9), "title": b(9) + 0.95, "tron": 26.6, "step": cue("tron", 1.45), "roar": cue("tron", 1.75), "black": 29.25}
+CUES = {"wheel": 2.15, "gang": 3.0, "aim": 4.45, "shot": cue("sniper", 1.6), "hit": cue("sniper", 2.33), "salto": 7.75,
+        "drop": b(4), "boom": b(9), "title": b(9) + 0.7, "tron": TRON, "step": cue("tron", 1.45), "roar": cue("tron", 1.75), "black": TRON + 2.65}
 # the voice-over (trailer_voice.py): when each line starts, and how loud
-VOICE = [("zomerdag", 0.55, 0.42), ("kwamen", b(1.5) - 0.55, 0.55), ("stoppen", 5.5, 0.55), ("sniper", 8.42, 0.8),
-         ("pleinen", b(5) + 0.35, 1.0), ("genade", b(8) + 0.35, 1.0), ("titel", CUES["title"] + 0.3, 1.0), ("wakker", 26.2, 0.85)]
+VOICE = [("zomerdag", 0.4, 0.42), ("kwamen", 2.5, 0.55), ("stoppen", 4.35, 0.55), ("sniper", 7.15, 0.8),
+         ("pleinen", b(5) + 0.35, 1.0), ("genade", b(8) + 0.35, 1.0), ("titel", CUES["title"] + 0.15, 1.0), ("wakker", 26.0, 0.85)]
 
 
 @lru_cache(None)
@@ -88,9 +90,9 @@ def title_card():
 # (from, to, image, height of its middle in the picture 0..1, how it comes in, zoom per second)
 line = lambda text, size=96, sp=0.24: lambda: tracked(text, size, sp)
 TEXTS = [
-    (0.45, b(1) - 0.1, line("EEN RUSTIGE ZOMERDAG…"), 0.82, "fade", 0.03),
-    (b(1.5) - 0.62, 5.5, line("TOTDAT ZIJ KWAMEN"), 0.84, "fade", 0.05),
-    (9.08, b(4) - 0.05, line("ÉÉN TERRAS. ÉÉN SNIPER."), 0.84, "fade", 0.05),
+    (0.3, 2.05, line("EEN RUSTIGE ZOMERDAG…"), 0.82, "fade", 0.03),
+    (2.45, 4.4, line("TOTDAT ZIJ KWAMEN"), 0.84, "fade", 0.05),
+    (7.8, b(4) - 0.05, line("ÉÉN TERRAS. ÉÉN SNIPER."), 0.84, "fade", 0.05),
     (b(4), b(5) - 0.55, line("’T PLEINTJE", 104), 0.82, "slam", 0.03),
     (b(5), b(6) - 0.55, line("HENRI DONUTPLEIN", 104), 0.82, "slam", 0.03),
     (b(6), b(7) - 0.55, line("WOLLAHBI", 104), 0.82, "slam", 0.03),
@@ -137,7 +139,7 @@ def frame(i):
             a = a + (0.38 if start in (b(4), b(9)) else 0.2) * (1 - max(age, 0) / 0.1)
     if t < 0.5:
         a = a * (t / 0.5)
-    if FADE[0] < t < 26.6 and shot == "finale":
+    if FADE[0] < t and shot == "finale":
         k = np.clip((t - FADE[0]) / (FADE[1] - FADE[0]), 0, 1)
         a = a * (1 - k)
     for t1, t2, make, ypos, *_ in TEXTS:
@@ -201,7 +203,7 @@ def sound():
         fx[i:i + len(x)] += x * vol
     out = m * 0.62 + fx * 1.0
     t = np.arange(len(out)) / SR
-    end = np.interp(t, [0, 29.3, TOTAL - 0.02, TOTAL], [1, 1, 0.12, 0])
+    end = np.interp(t, [0, CUES["black"], TOTAL - 0.02, TOTAL], [1, 1, 0.12, 0])
     out *= end[:, None]
     # quiet stays quiet: one fixed gain and a soft limiter, no automatic levelling
     out *= np.interp(t, [0, CUES["wheel"], CUES["drop"] - 0.05, CUES["drop"]], [0.55, 0.6, 0.8, 1])[:, None]
