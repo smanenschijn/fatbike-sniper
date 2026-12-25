@@ -270,7 +270,7 @@ const PBR := {
 	"WollahbiOlive": ["white_plaster_rough_01", 2.5, 0.7, 0.5],
 	"WollahbiSlate": ["concrete_tile_facade", 2.5, 0.8, 0.5],
 	# the Oude Markt
-	"KlinkersOudeMarkt": ["red_brick_pavers", 1.8, 0.9, 0.7, Color("6c5154")],   # the Oude Markt's dark mauve-brown brick (photos)
+	"KlinkersOudeMarkt": ["herringbone_pavement_03", 2.4, 1.0, 0.8, Color("8f9b7c")],   # the Oude Markt's grey pavers in herringbone (Commons: "Grote Markt Enschede 2019 2.jpg"); greenish here, because the purple dusk light turns true grey lilac
 	"PlasterPink": ["white_plaster_rough_01", 2.5, 0.6, 0.5],
 	"PlasterGreyOM": ["white_plaster_rough_01", 2.5, 0.6, 0.5],
 	"PlasterOchre": ["white_plaster_rough_01", 2.5, 0.6, 0.5],

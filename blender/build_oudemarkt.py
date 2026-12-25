@@ -77,7 +77,7 @@ def make_materials():
         'brick_kater': lambda r: textures.bricks(r, 2.0, 0.2222, 0.0625, 0.011,
                                                  [textures.srgb(c) for c in ('#6a2e22', '#5c281e', '#743526', '#4f241b', '#66301f')],
                                                  textures.srgb('#8e8172')),
-        # the Oude Markt's paving: dark red-brown bricks
+        # the Oude Markt's paving; the game replaces it with grey herringbone (KlinkersOudeMarkt in godot/scripts/world.gd)
         'klinkers_om': lambda r: textures.bricks(r, 2.0, 0.2, 0.1, 0.008,
                                                  [textures.srgb(c) for c in ('#6e3a2e', '#5e3328', '#7a4434', '#664038', '#583530', '#734a3e', '#5a3f3a')],
                                                  textures.srgb('#8d8273'), var=0.07, bevel=0.25, rotate=True),

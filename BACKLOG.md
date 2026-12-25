@@ -23,6 +23,7 @@ _Niets._
 - 2026-12-25: we werken met de plugin uit `smanenschijn/game-studio`. Algemene kennis hoort daar, kennis over deze game hier.
 
 ## Klaar
+- [x] 2026-12-25: de Oude Markt heeft droge, grijze klinkers in visgraat zoals in het echt, in plaats van een spiegelend nat plein
 - [x] 2026-12-25: het hoofd van FATTE KERST bleef zweven in de volgende ronde, waardoor hij in co-op stilhing bij de gasten. Test: `boss_replay_check`
 
 Tot en met 25 december 2026: zie `git log`.
