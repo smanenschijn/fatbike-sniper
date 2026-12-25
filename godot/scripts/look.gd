@@ -42,6 +42,23 @@ static func _picture(nz: FastNoiseLite) -> NoiseTexture2D:
 	return t
 
 
+static var _mipped := {}
+
+
+## A picture that comes embedded in a glTF can lack the smaller sizes: a fine weave then turns into wavy moire further away.
+static func with_mipmaps(t: Texture2D, normals := false) -> Texture2D:
+	if not (t is ImageTexture):
+		return t
+	if not _mipped.has(t):
+		var img := t.get_image()
+		if img != null and not img.has_mipmaps() and not img.is_compressed():
+			img.generate_mipmaps(normals)
+			_mipped[t] = ImageTexture.create_from_image(img)
+		else:
+			_mipped[t] = t
+	return _mipped[t]
+
+
 const FLESH := ["Skin", "SkinShade", "Lips"]
 
 
@@ -56,9 +73,9 @@ static func figure(mat: Material) -> Material:
 	m.shader = load("res://scripts/figure_bump.gdshader" if bump else "res://scripts/figure.gdshader")
 	m.set_shader_parameter("colour", b.albedo_color)
 	if b.albedo_texture:
-		m.set_shader_parameter("albedo_tex", b.albedo_texture)
+		m.set_shader_parameter("albedo_tex", with_mipmaps(b.albedo_texture))
 	if bump:
-		m.set_shader_parameter("normal_tex", b.normal_texture)
+		m.set_shader_parameter("normal_tex", with_mipmaps(b.normal_texture, true))
 		m.set_shader_parameter("bump", b.normal_scale)
 	m.set_shader_parameter("rough", b.roughness)
 	m.set_shader_parameter("metal", b.metallic)

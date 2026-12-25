@@ -78,36 +78,25 @@ def joints(v, s):
             'toe': ankle + V((0.16, 0, -0.08))}
 
 
-def build_hand(M, s, gc, female=False):
-    """A fist around the handlebar grip. gc: point on the grip axis under the middle of the hand."""
-    SK = M['skin']
-    k = 0.9 if female else 1.0
+def build_forearm(M, s, el, gc, k, reach, upper=None, tris=1500):
+    """Fist, wrist and forearm (hand_sdf.py) as one skin; `reach`: how far from the wrist towards the elbow.
+    upper: extra field in world metres to melt in (the bare upper arm)."""
+    import numpy as np
+    import hand_sdf as H
     ga, ef, eu, wrist, knuck = hand_frame(s, gc)
-
-    def around(u, th, R):
-        th = math.radians(th)
-        return gc + ga * u + (ef * math.cos(th) + eu * math.sin(th)) * R
-
-    p = []
-    rg = 0.022
-    # back of the hand: a flattened slab from wrist to knuckles
-    p.append(ck.sweep('palm', [wrist, wrist.lerp(knuck, 0.55), knuck],
-                      lambda t, a: ellipse(lerp_list([0.036, 0.046, 0.05], t) * k, lerp_list([0.026, 0.026, 0.02], t) * k)(a),
-                      SK, seg=16, samples=10, up=eu))
-    # fingers: index (inside) -> pinky (outside), curled over the top and around the front
-    for i in range(4):
-        u = (-0.031 + i * 0.0205) * k
-        rf = (0.0125 - (0.0022 if i == 3 else 0.0)) * k
-        R = rg + rf * 0.95
-        angs = [140, 112, 78, 40, 4, -30] if i < 3 else [138, 110, 76, 40, 6]
-        pts = [around(u, a, R + (0.012 if j == 0 else 0.0)) for j, a in enumerate(angs)]
-        rad = lambda t, a, rf=rf: rf * (1.0 + ck.bumps(t, [0.18, 0.5], 0.08, 0.12) - 0.12 * t)
-        p.append(ck.sweep('finger', pts, rad, SK, seg=8, samples=10, up=eu))
-    # thumb: from the palm's inside edge, under the grip
-    t0 = gc + ga * (-0.05 * k) + ef * -0.045 + eu * 0.012
-    p.append(ck.sweep('thumb', [t0, around(-0.05 * k, 190, 0.036), around(-0.045 * k, 235, 0.034), around(-0.036 * k, 275, 0.032)],
-                      lambda t, a: 0.0145 * k * (1 - 0.18 * t), SK, seg=8, samples=10, up=-ef))
-    return p, wrist
+    size = 0.98 * k
+    xf = H.frame(gc, eu, ga, ef, size)
+    inv = xf.inverted()
+    h = H.Hand(0.022 / size, inv @ el, arm=reach / size)
+    lo, hi = h.bounds()
+    R, T = np.array(xf.to_3x3()), np.array(xf.translation)
+    f = h.skin
+    if upper:
+        sdf, pts = upper
+        f = lambda P: H.smin(h.skin(P), (sdf(P @ R.T.astype(np.float32) + T.astype(np.float32)) / size).astype(np.float32), 0.02)
+        q = np.array([inv @ V(p) for p in pts])
+        lo, hi = np.minimum(lo, q.min(axis=0) - 0.1), np.maximum(hi, q.max(axis=0) + 0.1)
+    return H.mesh('forearm', *H.surface_nets(f, lo, hi, 0.0030), xf, M['skin'], tris)
 
 
 # ------------------------------------------------------------------------------------------- arms
@@ -127,7 +116,9 @@ def build_arm(M, v, s):
     sleeve_kind = SLEEVE[v['top']]
     J = joints(v, s)
     sh, el, gc = J['sh'], J['el'], J['gc']
-    hand, wrist = build_hand(M, s, gc, female)
+    wrist = J['wrist']
+    hk = 0.92 if female else 1.0
+    skin = None
     fd = (wrist - el).normalized()
     cuff = wrist - fd * 0.045
     sh_in = sh - V((0.0, s * 0.04, -0.02))
@@ -151,17 +142,27 @@ def build_arm(M, v, s):
             for d in (-0.2, 0.2):
                 p.append(flat_strip('stripe', fr, sleeve, a_out + d, 0.12, 0.8, TR))
         p.append(ck.sweep('cuff', [cuff - fd * 0.005, cuff + fd * 0.035],
-                          lambda t, a: 0.056 * k * loose * (1 + 0.045 * math.cos(14 * a)), M['top_rib'], seg=42, samples=3,
+                          lambda t, a: (0.055 - 0.012 * t) * k * loose * (1 + 0.045 * math.cos(14 * a)), M['top_rib'], seg=42, samples=5,
                           caps=(False, False)))
+        skin = build_forearm(M, s, el, gc, hk, 0.075, tris=1300)
     else:
         # bare arm: shoulder, a bit of biceps, elbow, forearm tapering into the wrist
-        def arm(t, a):
-            base = lerp_list([0.066, 0.064, 0.056, 0.05, 0.044], t) * k
-            muscle = ck.bumps(t, [0.3], 0.1, 0.06 if not female else 0.02) * max(0.0, math.cos(a - a_out + 0.6))
-            elbow = ck.bumps(t, [0.64], 0.04, 0.05) * max(0.0, -math.cos(a - a_in))
-            return base * (1 + muscle + elbow)
+        import numpy as np
+        import head_sdf as sd
+        A, B, C = np.array(sh_in), np.array(sh), np.array(el)
+        W = np.array(wrist - fd * 0.03)
+        out = np.array(V((0.02, s * 0.9, 0.3)).normalized())
+        big = 1.0 if female else 1.12
 
-        p.append(ck.sweep('arm', pts, arm, SK, seg=16, samples=36, caps=(True, False), up=V((0, 0, 1))))
+        def upper(P):
+            d = sd.cone(P, A, B, 0.062 * k, 0.062 * k)
+            d = sd.smin(d, sd.cone(P, B, C, 0.056 * k, 0.047 * k), 0.03)
+            d = sd.smin(d, sd.sphere(P, B * 0.8 + C * 0.2 + out * 0.012, 0.052 * k * big), 0.02)       # deltoid
+            d = sd.smin(d, sd.sphere(P, B * 0.45 + C * 0.55 + np.array((0.012, 0, -0.004)), 0.046 * k * big), 0.02)   # biceps
+            d = sd.smin(d, sd.cone(P, C, C * 0.62 + W * 0.38, 0.045 * k, 0.045 * k * (0.95 if female else 1.03)), 0.02)   # forearm muscle
+            d = sd.smin(d, sd.cone(P, C * 0.62 + W * 0.38, W, 0.043 * k, 0.029 * k), 0.02)
+            return d
+        skin = build_forearm(M, s, el, gc, hk, 0.05, upper=(upper, [sh_in, sh, el]), tris=2600)
         if sleeve_kind == 'short':   # a short sleeve over the upper arm, with a hem
             fs = ck.frames([sh_in, sh, sh.lerp(el, 0.5)], 16, up=V((0, 0, 1)))
 
@@ -172,10 +173,9 @@ def build_arm(M, v, s):
                               up=V((0, 0, 1))))
             hem_mat = TR if v['top'] == 'polo' else M['top_rib']
             c, tg = fs[-1][0], fs[-1][1]
-            p.append(ck.sweep('hem', [c - tg * 0.012, c + tg * 0.004], lambda t, a: short(1.0, a) * 1.02, hem_mat,
-                              seg=18, samples=3, caps=(False, False), up=V((0, 0, 1))))
-    p.append(ck.sweep('wrist', [cuff, wrist + fd * 0.01], [0.042 * k, 0.04 * k], SK, seg=16, samples=6, caps=(False, True)))
-    p += hand
+            p.append(ck.sweep('hem', [c - tg * 0.012, c + tg * 0.004], lambda t, a: short(1.0, a) * 1.045, hem_mat,
+                              seg=18, samples=4, caps=(False, False), up=V((0, 0, 1))))
+    p.append(skin)
     return join(p, f'Rider_Arm{side}', pivot=sh)
 
 
@@ -358,7 +358,7 @@ def _decal(name, body, size, target, centre, outward, up, mat, extrude=0.0025):
     bpy.context.view_layer.update()
     o.data.transform(o.matrix_world)
     o.matrix_world = Matrix.Identity(4)
-    return ck.conform(o, target, 0.0015)
+    return ck.conform(o, target, 0.0035)
 
 
 def build_torso(M, v):
@@ -391,9 +391,12 @@ def build_torso(M, v):
                     scale=(1.0, 1.25 if female else 1.15, 0.72), seg=20, rings=10))
     neck_base = CHEST + AXIS * 0.15
     hem_mat = M['top_rib'] if top in ('tracksuit', 'cardigan') else T
-    p.append(ck.sweep('waistband', [HIP - AXIS * 0.075, HIP - AXIS * 0.02],
-                      lambda t, a: body(0.02, a) * 1.03 * (1 + (0.02 * math.cos(44 * a) if hem_mat != T else 0.0)), hem_mat,
-                      seg=66, samples=3, caps=(False, False), up=FWD))
+    if v['bottom'] != 'skirt':   # the hem falls over the hips (which are wider than the waist), so the trousers never poke through
+        flare = 1.17 if female else 1.08
+        p.append(ck.sweep('waistband', [HIP - AXIS * 0.085, HIP - AXIS * 0.03, HIP + AXIS * 0.03],
+                          lambda t, a: body(0.05, a) * lerp_list([flare - 0.015, flare, 1.015], t)
+                          * (1 + (0.015 * math.cos(44 * a) * (1 - t) if hem_mat != T else 0.0)), hem_mat,
+                          seg=66, samples=7, caps=(False, False), up=FWD))
     up = AXIS
 
     def surf(t, a):
@@ -467,8 +470,8 @@ def build_torso(M, v):
         lib.orient_basis(euro, lib.basis(AXIS.cross(FWD), FWD), hang + FWD * 0.012 - AXIS * 0.035)
         p.append(euro)
     if v['bottom'] == 'skirt':
-        p.append(ck.sweep('skirt', [V((-0.12, 0, 0.98)), V((-0.06, 0, 0.84)), V((-0.02, 0, 0.78))],
-                          lambda t, a: lerp_list([0.2, 0.27, 0.31], t) * ellipse(1.05, 1.0)(a) * (1 + 0.04 * math.sin(7 * a)),
+        p.append(ck.sweep('skirt', [V((-0.165, 0, 1.0)), V((-0.09, 0, 0.87)), V((-0.02, 0, 0.78))],
+                          lambda t, a: lerp_list([0.178, 0.262, 0.31], t) * ellipse(1.05, 1.0)(a) * (1 + 0.04 * math.sin(7 * a)),
                           M['bottom'], seg=40, samples=10, caps=(True, False), up=V((1, 0, 0))))
     return join(p, 'Rider_Torso', pivot=HIP)
 
@@ -715,23 +718,49 @@ def _curls(M, n, keep, centre, r, spread=1.0, lift=0.0):
 def build_hair(M, v):
     """Broccoli and perm are rebuilt as one lumpy, remeshed mass; the other styles, caps and headphones come from
     the classic builder (their smooth shells already work with the AO)."""
+    import hair_sdf
+    import build_riders
     random.seed(11)
     style = v['hair']
-    if style not in ('broccoli', 'perm'):
-        import build_riders
-        return build_riders.build_hair(M, dict(v, cap_tilt=0.28) if HEAD_SDF else v)
     p = []
+    extras = build_riders.build_hair(M, dict(v, hair='bald', cap_tilt=0.28))   # cap and headphones
+    if extras:
+        p.append(extras)
     if style == 'broccoli':
-        from build_riders import shell
-        p.append(shell('fade', M['fade'], lambda x, y, z: z > -0.12 and x < 0.02 + max(0.0, z - 0.2) * 2.0, k=1.012))
+        p += hair_sdf.build(M, dict(v, hair='fade'))
         p.append(_curls(M, 260, lambda d: d.z >= (0.4 if d.x > 0.4 else 0.14), hv(-0.005, 0, 0.085), (0.022, 0.042)))
-        line = []   # a shaved line in the fade (left side)
-        for f in (55, 75, 95, 115, 132):
-            ph, ps = math.radians(f), math.radians(-6 + (f - 55) * 0.08)
-            d = V((math.cos(ph) * math.cos(ps), math.sin(ph) * math.cos(ps), math.sin(ps)))
-            line.append(HC + V((d.x * HEAD_SCALE.x, d.y * HEAD_SCALE.y, d.z * HEAD_SCALE.z)) * HEAD_R * 1.016)
-        p.append(ck.sweep('shaved_line', line, lambda t, a: ellipse(0.005, 0.0022)(a), M['skin'], seg=8, samples=16))
-    else:   # granny perm: tight curls all round, clear of the face and ears
+    elif style == 'perm':   # granny perm: tight curls all round, clear of the face and ears
         p.append(_curls(M, 220, lambda d: d.z > -0.25 and not (d.x > 0.45 and d.z < 0.55) and not (abs(d.y) > 0.8 and d.z < 0.2 and abs(d.x) < 0.3),
                         hv(-0.01, 0, 0.06), (0.026, 0.04), spread=1.03))
-    return join(p, 'Rider_Hair', pivot=HC)
+    elif style in hair_sdf.STYLES:
+        p += hair_sdf.build(M, v)
+    return join(p, 'Rider_Hair', pivot=HC) if p else None
+
+
+def build_sunglasses(M):
+    """Wrap-around shades: a piece of shell round each eyeball, so the eyes are covered from the side too."""
+    import numpy as np
+    import head_sdf as H
+    F = H.Face(dict(sex='m', age='teen'))
+
+    def part(P, s, c, w, h, lift, thick):
+        Q = P - c
+        d = np.abs(np.linalg.norm(Q, axis=1) - (F.er + lift)) - thick
+        y, z = Q[:, 1] * s - 0.004, Q[:, 2] - 0.004
+        e = np.power(np.power(np.abs(y / w), 4) + np.power(np.abs(z / h), 4), 0.25)
+        d = H.smax(d, (e - 1) * h, 0.0015)
+        return H.smax(d, -(Q[:, 0] - 0.008), 0.001)
+
+    p = []
+    for s, c in F.eyes:
+        lo, hi = c + np.array((-0.01, -0.075, -0.05)), c + np.array((0.085, 0.075, 0.05))
+        lens = H.surface_nets(lambda P: part(P, s, c, 0.049, 0.031, 0.0175, 0.0016), lo, hi, 0.0016)
+        p.append(H.to_object('lens', *lens, [M['lens']], relax=1, tris=420))
+        rim = H.surface_nets(lambda P: H.smax(part(P, s, c, 0.053, 0.035, 0.0175, 0.0034), -part(P, s, c, 0.047, 0.029, 0.0175, 0.02), 0.001),
+                             lo, hi, 0.0016)
+        p.append(H.to_object('rim', *rim, [M['shades']], relax=1, tris=900))
+        p.append(ck.sweep('arm', [hv(0.137, s * 0.121, 0.042), hv(0.085, s * 0.158, 0.043), hv(0.0, s * 0.178, 0.040), hv(-0.035, s * 0.178, 0.022)],
+                          lambda t, a: ellipse(0.0052 * HS, 0.0026 * HS)(a), M['shades'], seg=8, samples=14, up=V((0, s, 0))))
+    p.append(ck.sweep('bridge', [hv(0.180, -0.022, 0.044), hv(0.192, 0, 0.050), hv(0.180, 0.022, 0.044)],
+                      lambda t, a: 0.0050 * HS, M['shades'], seg=8, samples=10))
+    return join(p, 'Rider_Sunglasses', pivot=HC)
