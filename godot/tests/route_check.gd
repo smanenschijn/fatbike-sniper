@@ -1,6 +1,7 @@
 extends Node
 ## Headless check that rider routes on the Henri Donutplein miss the gallery pillars, market stalls and walls.
-## Run: Godot --headless --path godot res://tests/route_check.tscn
+## Exits with 1 when a route hits something. The routes are random but seeded, so a failure can be repeated.
+## Run: Godot --headless --path godot res://tests/route_check.tscn [-- --seed=1] [--routes=2000]
 
 
 func _rects() -> Array:
@@ -31,7 +32,14 @@ func _ready() -> void:
 	var riders = Riders.new()
 	var rects = _rects()
 	var bad = {}
-	var n = 400
+	var n = 2000
+	var sd = 1
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--seed="):
+			sd = int(a.substr(7))
+		elif a.begins_with("--routes="):
+			n = int(a.substr(9))
+	seed(sd)
 	for t in n:
 		var entry = riders._weighted_entry(null)
 		var exit = riders._weighted_entry(entry)
@@ -53,4 +61,4 @@ func _ready() -> void:
 	for k in bad:
 		print("  ", k, " x", bad[k])
 	riders.free()
-	get_tree().quit()
+	get_tree().quit(1 if bad.size() > 0 else 0)
