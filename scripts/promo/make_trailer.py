@@ -143,7 +143,7 @@ def frame(i):
         k = np.clip((t - FADE[0]) / (FADE[1] - FADE[0]), 0, 1)
         a = a * (1 - k)
     for t1, t2, make, ypos, *_ in TEXTS:
-        if t1 <= t < t2 and ypos > 0.6:
+        if t1 <= t < t2:
             a = a * (1 + (SHADE - 1) * min(1, (t - t1) / 0.25, (t2 - t) / 0.2))
     gx, gy = (i * 37) % 64, (i * 23) % 64
     if shot:
