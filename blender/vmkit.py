@@ -168,8 +168,12 @@ def smart(name, color, kind='paint', rough=0.5, metal=0.0, bevel=0.004, wear=1.0
         col = g.mix(g.math('MULTIPLY', worn, 0.4), col, _lighter(base, 0.3))
         height, hstr = g.math('SUBTRACT', 1.0, grid), 0.6
     elif kind == 'skin':      # flushed knuckles and creases
-        col = tone
-        height, hstr = g.noise(g.obj(), 300.0, 3.0), 0.05
+        flush = g.node('ShaderNodeVertexColor', layer_name='SkinTint').outputs['Color']     # from hand_sdf.py
+        blotch = g.remap(g.noise(p, 60.0, 3.0), 0.35, 0.7, 0.0, 0.22)
+        col = g.mix(blotch, tone, tuple(c * k for c, k in zip(base, (0.97, 0.80, 0.74))))
+        col = g.mix(g.math('MULTIPLY', flush, 0.6), col, tuple(c * k for c, k in zip(base, (0.98, 0.62, 0.55))))
+        pores = g.noise(g.obj(), 900.0, 2.0)
+        height, hstr = g.math('ADD', g.noise(g.obj(), 240.0, 4.0), g.math('MULTIPLY', pores, 0.5)), 0.12
 
     # dirt in seams and creases
     if dirt:
@@ -258,14 +262,14 @@ def unwrap(objs, margin=0.006):
     bpy.ops.object.mode_set(mode='OBJECT')
 
 
-def bake_weapon(key, objs, tex_dir, size=2048, samples=24):
+def bake_weapon(key, objs, tex_dir, size=2048, samples=int(os.environ.get('BAKE_SAMPLES', 24)), margin=0.006):
     """Bake all `objs` into one texture set and give them a single material `VM_<key>`."""
     scene = bpy.context.scene
     prev_engine = scene.render.engine
     _gpu(scene)
     scene.cycles.samples = samples
     scene.render.bake.margin = 16
-    unwrap(objs)
+    unwrap(objs, margin)
     mats = []
     for o in objs:
         for m in o.data.materials:

@@ -1,6 +1,7 @@
 // The public (crowd.glb, World's Street): all copies of a person in one draw call, brought to life here. They sway and
 // look round, now and then someone hops, and everybody jumps while `cheer` is up (you knocked someone off his bike).
 shader_type spatial;
+#include "res://scripts/look.gdshaderinc"
 
 uniform float t = 0.0;
 uniform float cheer = 0.0;
@@ -28,5 +29,8 @@ void fragment() {
 	ALBEDO = pow(ALBEDO, vec3(1.0 / 2.2));   // the vertex colours are linear, that renderer (web) works in sRGB
 #endif
 	ROUGHNESS = 0.75;
+	vec3 n = normalize(NORMAL);
+	BACKLIGHT = to_linear(ALBEDO) * vec3(0.3, 0.16, 0.12);
+	EMISSION = rim(n, VIEW, (INV_VIEW_MATRIX * vec4(n, 0.0)).xyz) * 0.8;
 	SPECULAR = 0.3;
 }

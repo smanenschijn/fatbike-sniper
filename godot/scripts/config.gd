@@ -99,7 +99,7 @@ static var MAPS := {
 	"oudemarkt": {
 		"label": "OUDE MARKT", "sub": "Enschede bij schemering: de Grote Kerk, de kroegen en het fatbikeverbod",
 		"model": "res://assets/models/oudemarkt.glb", "legend": "Legende van de Oude Markt",
-		"street": {"wet": {"ground": ["KlinkersOudeMarkt"], "film": 0.72, "puddles": 0.36, "tint": Color(1.0, 0.94, 0.86)},
+		"street": {   # dry on purpose: a wet square looked like an ice rink
 			"kegs": [B(-4.5, -6.8), B(5.5, -7), B(0.5, 3), B(3.8, 5.5), B(2.6, 0.6)]},
 		# the real layout (blender/build_oudemarkt.py, OpenStreetMap): you sit on a terrace on the north side and
 		# look south-south-east: the Grote Kerk front-left, the Brandmonument ahead, the cafe row on the right

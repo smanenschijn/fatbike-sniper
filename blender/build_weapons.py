@@ -28,8 +28,8 @@ M = {}
 def make_materials():
     S = vmkit.smart
     M.update({
-        'skin': S('PlayerSkin', '#e2ab86', 'skin', rough=0.5, bevel=0.003),
-        'nail': S('Nail', '#f3d2c0', 'plain', rough=0.25, dirt=0.3),
+        'skin': S('PlayerSkin', '#ad7150', 'skin', rough=0.5, bevel=0.003),
+        'nail': S('Nail', '#c98d72', 'plain', rough=0.25, dirt=0.3),
         'hoodie': S('Hoodie', '#2f4878', 'fabric', rough=0.9, bevel=0.006),
         'hoodie_rib': S('HoodieRib', '#253a62', 'fabric', rough=0.9, bevel=0.002),
         'watch_strap': S('WatchStrap', '#1c1c1c', 'rubber', rough=0.6),
@@ -121,77 +121,23 @@ def make_materials():
 
 # ================================================================ hands
 
-def _toon_hand(c, axis, R, px, py, sign, grip_r, palm_c):
-    """The old cartoon hand: ellipsoid palm, torus fingers, capsule thumb."""
-    sk = M['skin']
-    p = []
-    p.append(orient_basis(sphere('palm', 0.05, mat=sk, scale=(0.5, 0.95, 1.15), seg=20, rings=12), R, palm_c))
-    widths = (0.0115, 0.012, 0.0115, 0.0098)
-    for i, w in enumerate(widths):
-        off = (i - 1.5) * 0.024
-        arc = (0.15, 3.5) if sign > 0 else (-3.5, -0.15)
-        f = torus('finger', grip_r + w * 0.9, w, mat=sk, segU=14, segV=8, arc=arc)
-        orient_basis(f, R, c + axis * off)
-        p.append(f)
-        end_a = arc[1] if sign > 0 else arc[0]
-        tip = c + axis * off + (px * math.cos(end_a) + py * math.sin(end_a)) * (grip_r + w * 0.9)
-        p.append(sphere('tip', w, tip, sk, seg=10, rings=6))
-        rad = px * math.cos(end_a) + py * math.sin(end_a)
-        curl = (py * math.cos(end_a) - px * math.sin(end_a)) * sign
-        nail = sphere('nail', w * 0.72, mat=M['nail'], scale=(1.0, 1.3, 0.32), seg=12, rings=6)
-        p.append(orient_basis(nail, basis(axis, rad), tip + rad * w * 0.78 - curl * w * 0.35))
-        knuckle_a = (1.6 if sign > 0 else -1.6)
-        kn = c + axis * off + (px * math.cos(knuckle_a) + py * math.sin(knuckle_a)) * (grip_r + w * 1.5)
-        p.append(sphere('knuckle', w * 1.15, kn, sk, seg=10, rings=6))
-    # thumb wraps the other way, over the top of the grip
-    t0 = palm_c - axis * 0.035 + py * (-sign) * 0.015
-    t1 = c - axis * 0.05 + (px * math.cos(-sign * 1.9) + py * math.sin(-sign * 1.9)) * (grip_r + 0.012)
-    p.append(capsule('thumb', t0, t1, 0.014, 0.012, sk))
-    return p
-
-
-USE_MH_HANDS = True   # MakeHuman hands (blender/mh_hand.py); False = the old torus fingers
-
-
-def grip_hand(c, axis, palm, grip_r, wrap_via, elbow, watch=False, scale=1.0, thumb_along=False):
-    """A hand wrapped around a cylindrical grip, plus forearm to `elbow`."""
+def grip_hand(c, axis, palm, grip_r, wrap_via, elbow, watch=False, scale=1.0, thumb='wrap'):
+    """A hand wrapped around a cylindrical grip, plus forearm and sleeve to `elbow` (sculpted in hand_sdf.py)."""
+    import hand_sdf
     c, axis, wrap_via, elbow = V(c), V(axis).normalized(), V(wrap_via), V(elbow)
-    R = basis(palm, axis)
-    px, py = R.col[0].to_3d(), R.col[1].to_3d()
-    sign = 1 if py.dot(wrap_via) > 0 else -1
-    sk = M['skin']
-    p = []
-    if USE_MH_HANDS:
-        import mh_hand
-        objs, wrist0, _ = mh_hand.grip(c, axis, px, py * sign, grip_r, sk, M['nail'], sphere, scale=scale, thumb_along=thumb_along)
-        p += objs
-        fdir = (elbow - wrist0).normalized()
-        wrist = wrist0 + fdir * 0.03
-        p.append(capsule('wrist', wrist0 - fdir * 0.012, wrist + fdir * 0.02, 0.026 * scale, 0.03 * scale, sk))   # covers the cut edge of the MH hand   # covers the cut edge of the MH hand
-        p += sleeve(wrist, elbow, cuff_at=0.055 if watch else 0.03)
-    else:
-        palm_c = c + px * (grip_r + 0.02)
-        p += _toon_hand(c, axis, R, px, py, sign, grip_r, palm_c)
-        fdir = (elbow - palm_c).normalized()
-        wrist = palm_c + fdir * 0.07
-        p.append(capsule('wrist', palm_c + fdir * 0.01, wrist, 0.036, 0.032, sk))
-        p += sleeve(wrist, elbow, cuff_at=0.055 if watch else 0.03)
-    if watch and USE_MH_HANDS:   # just a chunky strap: the face stood up off the slim MH wrist like a grey ring
-        w = torus('watch_strap', 0.031, 0.009, mat=M['watch_strap'], segU=24, segV=6, rz=0.014)
-        orient_basis(w, basis(px, fdir), wrist + fdir * 0.02)
+    k = HAND_SCALE * scale
+    p, wrist, fdir = hand_sdf.grip(c, axis, palm, wrap_via, grip_r, elbow, M['skin'], M['nail'], scale=k, thumb=thumb)
+    if watch:   # a chunky rubber strap round the flat of the wrist
+        w = torus('watch_strap', 0.0305 * k, 0.0062, mat=M['watch_strap'], segU=40, segV=10, rz=0.0115)
+        side = (axis - fdir * axis.dot(fdir)).normalized()
+        orient_basis(w, basis(side, fdir), wrist + fdir * 0.018 * k)
+        w.scale = (1.0, 0.82, 1.0)
         p.append(w)
-    elif watch:
-        w = torus('watch_strap', 0.031 if USE_MH_HANDS else 0.036, 0.008, mat=M['watch_strap'], segU=24, segV=6, rz=0.012)
-        orient_basis(w, basis(px, fdir), wrist + fdir * 0.02)
-        p.append(w)
-        top = wrist + fdir * 0.02 - px * (0.034 if USE_MH_HANDS else 0.038)   # on the strap, round the slimmer MH wrist
-        face = cyl('watch_face', 0.018, 0.01, mat=M['watch_face'], seg=20)
-        orient_basis(face, basis(fdir, -px), top)
-        p.append(face)
-        bez = torus('watch_bezel', 0.018, 0.004, mat=M['steel_light'], segU=20, segV=6)
-        orient_basis(bez, basis(fdir, -px), top - px * 0.004)
-        p.append(bez)
+    p += sleeve(wrist, wrist + fdir * (elbow - wrist).length, cuff_at=0.05 if watch else 0.034)
     return p
+
+
+HAND_SCALE = 1.12          # a touch chunkier than life, like the rest of the cartoon
 
 
 def shaped_cyl(name, length, radius, mat=None, seg=32, rings=12, caps=True):
@@ -337,6 +283,12 @@ def sign(c, r, rot, kind='25'):
     return out
 
 
+# where along the arm, how far it runs aslant, which side, width, height
+SLEEVE_FOLDS = ((0.012, 0.006, 0.3, 0.011, 0.15), (0.030, 0.012, 3.0, 0.012, 0.16), (0.048, -0.010, 1.4, 0.013, 0.13),
+                (0.066, 0.014, 4.6, 0.015, 0.14), (0.090, -0.012, 2.4, 0.017, 0.11), (0.112, 0.016, 0.2, 0.020, 0.10),
+                (0.145, 0.018, 3.8, 0.024, 0.09), (0.185, -0.020, 1.2, 0.030, 0.08), (0.235, 0.020, 4.9, 0.035, 0.07))
+
+
 def sleeve(wrist, elbow, cuff_at=0.03):
     """Pushed-up hoodie sleeve: ribbed cuff, a rolled lip and bunched fleece up to (past) the elbow."""
     wrist, elbow = V(wrist), V(elbow)
@@ -344,7 +296,7 @@ def sleeve(wrist, elbow, cuff_at=0.03):
     a = wrist + f * cuff_at
     end = elbow + f * 0.06
     L = (end - a).length
-    p = [capsule('forearm', wrist - f * 0.02, a + f * 0.06, 0.032, 0.036, M['skin'])]
+    p = []
     cuff = shaped_cyl('cuff', 0.04, lambda t, ang: 0.038 * (1 + 0.035 * math.cos(ang * 22)) * (1 + 0.08 * t),
                       M['hoodie_rib'], seg=88, rings=4, caps=False)
     p.append(lib.orient(cuff, a, a + f * 0.04))
@@ -353,9 +305,12 @@ def sleeve(wrist, elbow, cuff_at=0.03):
 
     def bunch(t, ang):   # tilted folds, strongest near the cuff where the sleeve is pushed up
         x = t * L
-        fold = max(0.0, math.sin(x / 0.034 * 2 * math.pi + 0.9 * math.cos(ang) + 0.5 * math.sin(2 * ang + 1.3)))
-        return (0.05 + 0.016 * t) * (1 + 0.09 * fold * (1.2 - t) + 0.015 * math.sin(3 * ang + x * 40))
-    body = shaped_cyl('sleeve', L - 0.04, bunch, M['hoodie'], seg=48, rings=64)
+        fold = 0.0
+        for at, tilt, turn, wide, deep in SLEEVE_FOLDS:   # each fold dies out part of the way round: cloth, not a spring
+            d = (x - at - tilt * math.cos(ang - turn - 0.9)) / wide
+            fold += deep * math.exp(-d * d) * (0.5 + 0.5 * math.cos(ang - turn)) ** 0.8
+        return (0.047 + 0.018 * min(1.0, t * 1.6)) * (1 + fold + 0.012 * math.sin(3 * ang + x * 25))
+    body = shaped_cyl('sleeve', L - 0.04, bunch, M['hoodie'], seg=48, rings=96)
     p.append(lib.orient(body, a + f * 0.04, end))
     return p
 
@@ -424,8 +379,8 @@ def katapult():
             o.location = pivot + (V(o.location) - pivot) * K
             o.scale = V(o.scale) * K
     pouch_c = pivot + (pouch_c - pivot) * K
-    # the pouch hand sits close to the camera: smaller, and pinching (a looser curl) instead of a full fist
-    draw = grip_hand(pouch_c + V((-0.03, 0, 0.0)), (0, 0, -1), (0, -1, 0), 0.02, (1, 0, 0), (-0.42, -0.22, -0.2), scale=0.8)
+    # the pouch hand sits close to the camera: a little smaller, pinching the leather between thumb and fingers
+    draw = grip_hand(pouch_c + V((-0.016, -0.026, -0.006)), (0, 0, -1), (0, -1, 0), 0.015, (1, 0, 0), (-0.40, -0.36, -0.22), scale=0.85, thumb='pinch')
     for o in draw:   # the hand on the pouch is its own part: it follows the pouch when drawing (weapons.gd)
         o['draw_arm'] = True
     hands = grip_hand((0, 0, -0.045), (0, 0, -1), (0, 1, 0), 0.02, (1, 0, 0), (-0.27, 0.13, -0.33), watch=True) + draw
@@ -507,7 +462,7 @@ def shotgun():
         o.location = V(o.location) + V((0.06, 0, 0.015))
     parts = {'Shotgun_Body': body, 'Shotgun_Pump': pump, 'Shotgun_Shell': shell}
     hands = (grip_hand((-0.055, 0, -0.045), (-0.4, 0, -1), (0, -1, 0), 0.022, (1, 0, 0), (-0.32, -0.2, -0.3))
-             + grip_hand((0.43, 0, 0.022), (-1, 0, 0), (0, 0.6, -0.8), 0.03, (0, -1, 0), (0.1, 0.22, -0.2), watch=True, thumb_along=True))
+             + grip_hand((0.43, 0, 0.022), (-1, 0, 0), (0, 0.6, -0.8), 0.03, (0, -1, 0), (0.1, 0.22, -0.2), watch=True, thumb='along'))
     return parts, hands
 
 
@@ -667,7 +622,7 @@ def sniper():
             knurled('bolt_knob', 0.014, 0.024, (0.03, -0.083, 0.02), M['sn_grip'], rot=(math.pi / 2 + 0.4, 0, 0), ridges=14, amp=0.1)]
     parts = {'Sniper_Body': body, 'Sniper_Bolt': bolt}
     hands = (grip_hand((-0.075, 0, -0.07), (-0.35, 0, -1), (0, -1, 0), 0.022, (1, 0, 0), (-0.33, -0.22, -0.3))
-             + grip_hand((0.33, -0.022, 0.005), (-1, 0, 0), (0, 0.6, -0.8), 0.03, (0, -1, 0), (0.0, 0.22, -0.23), watch=True, thumb_along=True))
+             + grip_hand((0.33, -0.022, 0.005), (-1, 0, 0), (0, 0.6, -0.8), 0.03, (0, -1, 0), (0.0, 0.22, -0.23), watch=True, thumb='along'))
     return parts, hands
 
 
@@ -1014,7 +969,8 @@ def main():
     for k, r in roots.items():
         meshes = [o for o in r.children_recursive if o.type == 'MESH']
         if '--no-bake' not in argv:
-            vmkit.bake_weapon(k, meshes, tex_dir, size=2048 if k in ('sniper', 'bazooka') else 1024)
+            vmkit.bake_weapon(k, meshes, tex_dir, size=2048 if k in ('sniper', 'bazooka') else 1024,
+                              margin=0.012 if k == 'katapult' else 0.006)   # few big islands: room for the mipmaps
         print(f'[weapons] {k}: {lib.tri_count(meshes)} tris, parts {[o.name for o in r.children]}')
         lib.export_glb(os.path.join(out_dir, f'{k}.glb'), [r] + list(r.children_recursive), images='WEBP')
     if not only:

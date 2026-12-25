@@ -235,6 +235,27 @@ def build_head(M, v):
 
 # ------------------------------------------------------------------------------------------- hair & headwear
 
+def _flat_cap(M):
+    """A tweed flat cap: a soft crown that leans forward over a short stiff peak, pulled down onto the head."""
+    import numpy as np
+    import head_sdf as H
+
+    def cap(P):
+        Q = H._rot(P, (-0.01, 0, 0.085), ry=-0.16)          # pushed back a little, clear of the brows
+        crown = H.ellipsoid(Q, (0.012, 0, 0.012), (0.212, 0.190, 0.108))
+        crown = H.smin(crown, H.ellipsoid(Q, (0.10, 0, 0.028), (0.115, 0.135, 0.050)), 0.03)
+        crown = crown + 0.0022 * np.exp(-(Q[:, 1] / 0.004) ** 2)                          # the seam over the middle
+        crown = H.smax(crown, -(Q[:, 2] + 0.012 + 0.018 * np.clip(-Q[:, 0] / 0.2, 0, 1)), 0.014)
+        inside = H.ellipsoid(P, (0, 0, 0), (0.184, 0.170, 0.193))
+        crown = H.smax(crown, -inside, 0.004)
+        r = np.hypot(Q[:, 0] - 0.05, Q[:, 1] * 0.98)
+        peak = H.smax(r - 0.188, np.abs(Q[:, 2] + 0.006 + 1.6 * np.clip(r - 0.12, 0, 1) ** 2 * 3) - 0.0055, 0.004)
+        peak = H.smax(peak, -(Q[:, 0] - 0.09), 0.004)
+        return H.smax(H.smin(crown, peak, 0.004), -(inside - 0.001), 0.003)
+
+    return [H.to_object('flatcap', *H.surface_nets(cap, (-0.26, -0.22, 0.0), (0.29, 0.22, 0.24), 0.0032), [M['cap']], relax=1, tris=2600)]
+
+
 def build_hair(M, v):
     random.seed(hash(v['id']) & 0xffff)
     style, H = v['hair'], M['hair']
@@ -291,7 +312,7 @@ def build_hair(M, v):
         brim = cyl('brim', 0.105 * HS, 0.012, hv(sgn * 0.21, 0, 0.075), M['cap'], seg=32, rot=(0, sgn * math.radians(8), 0))
         brim.scale = (1.0, 1.15, 1)
         p.append(brim)
-        p.append(sphere('cap_button', 0.014 * HS, hv(-0.005, 0, 0.23), M['cap']))
+        p.append(sphere('cap_button', 0.014 * HS, hv(-0.005, 0, 0.03 + 0.18 * 1.07 * 0.85), M['cap'], scale=(1, 1, 0.6)))
         p.append(torus('cap_band', HEAD_R * 1.03, 0.006, hv(-0.005, 0, 0.065), M['trim'], segU=40, segV=6))
         tilt = v.get('cap_tilt', 0.0)
         if tilt:   # pushed back on the head, clear of the sculpted brows (rider_v2 SDF heads)
@@ -301,9 +322,7 @@ def build_hair(M, v):
             for o in (dome, brim, p[-2], p[-1]):
                 o.matrix_world = R @ o.matrix_world
     elif cap == 'flat':
-        dome = shell('flatcap', M['cap'], lambda x, y, z: z > 0.0, k=1.08, center=hv(0.02, 0, 0.09), scale=(1.15, 1.04, 0.55))
-        p.append(dome)
-        p.append(box('flat_brim', (0.07 * HS, 0.19 * HS, 0.012), hv(0.21, 0, 0.1), M['cap'], rot=(0, math.radians(12), 0), bevel=0.006))
+        p += _flat_cap(M)
     if v.get('headphones'):
         band = torus('phones_band', HEAD_R * 1.1, 0.012, HC + V((0, 0, 0.005)), M['phones'], segU=32, segV=8,
                      arc=(0, math.pi), rot=(math.pi / 2, 0, math.pi / 2))
@@ -501,7 +520,7 @@ def build_rider(M, v):
         parts = [build_torso(M, v), build_head(M, v), build_hair(M, v), fb.build_knife(M),
                  build_arm(M, v, 1), build_arm(M, v, -1), build_leg(M, v, 1), build_leg(M, v, -1)]
     if not v.get('glasses'):  # prescription glasses are already part of the face
-        parts.append(fb.build_sunglasses(M))
+        parts.append(r2.build_sunglasses(M) if v.get('v2', True) else fb.build_sunglasses(M))
     for o in parts:
         if o is not None:
             lib.set_parent(o, root)

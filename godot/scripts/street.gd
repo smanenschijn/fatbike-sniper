@@ -31,6 +31,10 @@ var _crowd_mats: Array = []       # [standing, seated]
 var _people := {}                 # "Sit" | "Stand" | "Cheer" -> [Mesh]
 var _nodes: Array = []            # everything placed for this world
 var _wet: Array = []              # [{centre, model}]: where the mirror is worth its price
+var _dry: Array = []              # what the paving mirrors in; the canal takes the mirror over when you are near it
+var _canal: MeshInstance3D
+var _at_canal := false
+var _quays: Array = []            # the one you stand on would hang in front of the mirror camera
 var _bells: Array = []            # [{pts: PackedVector3Array, cd}]
 var _guests: Array = []           # Node3D anchors for speech bubbles
 var _kegs: Array = []             # [{n, at, gone}]
@@ -82,6 +86,9 @@ func scan() -> void:
 			n.queue_free()
 	_nodes.clear()
 	_wet.clear()
+	_canal = null
+	_quays.clear()
+	_at_canal = false
 	_bells.clear()
 	_guests.clear()
 	_kegs.clear()
@@ -92,6 +99,16 @@ func scan() -> void:
 	for id in maps:
 		var m: Node3D = maps[id]
 		var def: Dictionary = Config.MAPS.get(id, {}).get("street", {})
+		if m and _canal == null:
+			_canal = m.find_child("Gracht_Water", true, false) as MeshInstance3D
+			if _canal:
+				_canal.layers = Mirror.GROUND_LAYER
+				Mirror.skip_small(m, _canal)
+				for q in m.find_children("Quay*", "MeshInstance3D", true, false):
+					_quays.append(q)
+				# the mirror camera is under the street, and below the bottom of the canal
+				for g in m.find_children("Ground*", "MeshInstance3D", true, false) + m.find_children("Gracht_Bed*", "MeshInstance3D", true, false):
+					(g as MeshInstance3D).layers = Mirror.GROUND_LAYER
 		if m == null or def.is_empty():
 			continue
 		if def.has("wet"):
@@ -110,6 +127,7 @@ func scan() -> void:
 			_kegs.append({"n": k, "at": k.position, "gone": 0.0})
 		for p in def.get("balloons", []):
 			_bunch(m, p)
+	_dry = mats
 	if not mats.is_empty():
 		mirror.use(mats)
 	elif not (Config.map_id == "winter" and not world.is_adventure()):
@@ -626,10 +644,28 @@ func _process(real: float) -> void:
 	for b in _bunches:
 		(b.root as Node3D).rotation.z = sin(_t * 1.1 + (b.root as Node3D).position.x) * 0.05
 		(b.root as Node3D).rotation.x = sin(_t * 0.8 + (b.root as Node3D).position.z) * 0.05
-	if not _wet.is_empty():
+	if _canal and is_instance_valid(_canal):
+		var cp := _canal.global_position
+		var close := _canal.is_visible_in_tree() and absf(camera.global_position.z - cp.z) < 26.0 and absf(camera.global_position.x - cp.x) < 70.0
+		if close != _at_canal:
+			_at_canal = close
+			if close:
+				mirror.use([_canal.material_override], cp.y)
+			else:
+				mirror.use(_dry)
+	if _at_canal:
+		mirror.pause(false)
+		var mine := signf(camera.global_position.z - _canal.global_position.z)
+		for q in _quays:
+			(q as MeshInstance3D).layers = Mirror.GROUND_LAYER if signf(_middle(q) - _canal.global_position.z) == mine else 1
+	elif not _wet.is_empty():
 		var near := _wet.any(func(w): return is_instance_valid(w.m) and w.m.is_visible_in_tree() and camera.global_position.distance_to(w.c) < 48.0)
 		mirror.pause(not near)
 	_fly(dt)
+
+
+static func _middle(mi: MeshInstance3D) -> float:
+	return (mi.global_transform * mi.get_aabb().get_center()).z
 
 
 ## The pigeons take off, circle over the square and come back down.

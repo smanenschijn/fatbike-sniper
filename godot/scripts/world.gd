@@ -31,6 +31,12 @@ func _ready() -> void:
 	ijsje = load("res://assets/models/ijsje.glb").instantiate()
 	add_child(ijsje)
 	ijsje.position = Config.B(-0.38, -11.0, 0.755)
+	for mi in ijsje.find_children("*", "MeshInstance3D", true, false):
+		var mesh := (mi as MeshInstance3D).mesh
+		for si in (mesh.get_surface_count() if mesh else 0):
+			var im := mesh.surface_get_material(si) as BaseMaterial3D
+			if im and im.resource_name in ["Vanilla", "Strawberry", "WhippedCream", "Cherry", "UmbrellaTeal", "UmbrellaPink"]:
+				Look.let_through(im, 0.55)
 	_ijs_init.basis = ijsje.basis
 	_ijs_init.parts = []
 	for n in ["IJsje_Scoops", "IJsje_Topping"]:
@@ -51,6 +57,7 @@ func load_map() -> void:
 	_sit_at(square)
 	aim_sun(Config.MAP.sun)
 	set_mood(Config.MAP.get("mood", "day"))
+	haze.place([Config.MAP.center])
 	if not ijsje_fall.is_empty():
 		reset_ijsje()
 	loaded.emit()
@@ -121,6 +128,7 @@ func load_adventure() -> void:
 	_sit_at(square)
 	aim_sun(Config.MAPS.pleintje.sun)
 	set_mood("day")
+	haze.place(["pleintje", "donut", "wollahbi", "oudemarkt"].map(func(id): return (models[id] as Node3D).global_position))
 	if not ijsje_fall.is_empty():
 		reset_ijsje()
 	loaded.emit()
@@ -242,6 +250,7 @@ const PBR := {
 	"ArcadeCeiling": ["concrete_tile_facade", 2.5, 0.8, 0.5],
 	"RoofGravel": ["tarred_gravel", 2.0, 1.0, 0.7],
 	"MetalRoof": ["corrugated_iron_02", 2.0, 1.0, 0.6],
+	"DeckWood": ["wood_planks_grey", 1.6, 0.9, 0.55],
 	# the streets and the gracht
 	"QuayBrick": ["red_bricks_04", 2.0, 0.9, 0.65],
 	"StoneWarm": ["grey_plaster_02", 2.0, 0.7, 0.6],
@@ -261,7 +270,7 @@ const PBR := {
 	"WollahbiOlive": ["white_plaster_rough_01", 2.5, 0.7, 0.5],
 	"WollahbiSlate": ["concrete_tile_facade", 2.5, 0.8, 0.5],
 	# the Oude Markt
-	"KlinkersOudeMarkt": ["red_brick_pavers", 1.8, 0.9, 0.7, Color("6c5154")],   # the Oude Markt's dark mauve-brown brick (photos)
+	"KlinkersOudeMarkt": ["herringbone_pavement_03", 2.4, 1.0, 0.8, Color("8f9b7c")],   # the Oude Markt's grey pavers in herringbone (Commons: "Grote Markt Enschede 2019 2.jpg"); greenish here, because the purple dusk light turns true grey lilac
 	"PlasterPink": ["white_plaster_rough_01", 2.5, 0.6, 0.5],
 	"PlasterGreyOM": ["white_plaster_rough_01", 2.5, 0.6, 0.5],
 	"PlasterOchre": ["white_plaster_rough_01", 2.5, 0.6, 0.5],
@@ -300,8 +309,12 @@ func restyle(m: Node3D) -> void:
 				continue
 			if mat == null or not PBR.has(mat.resource_name):
 				continue
+			if not (mi.mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_TEX_UV) or not (mi.mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_TANGENT):
+				continue   # small props without texture coordinates stay plain
 			if not _pbr_mats.has(mat.resource_name):
 				_pbr_mats[mat.resource_name] = _pbr_material(mat)
+			if mat.resource_name == "QuayBrick":   # the winter canal is frozen: nothing dances there
+				_pbr_mats.QuayBrick.set_shader_parameter("caustic", 1.4 if m.find_child("Gracht_Water", true, false) else 0.0)
 			mi.set_surface_override_material(si, _pbr_mats[mat.resource_name])
 
 
@@ -338,6 +351,10 @@ func _pbr_material(src: BaseMaterial3D) -> ShaderMaterial:
 	m.set_shader_parameter("contrast", def[3])
 	m.set_shader_parameter("metal", src.metallic)
 	m.set_shader_parameter("ao_light_affect", AO_LIGHT_AFFECT)
+	m.set_shader_parameter("grit_tex", Look.grit())
+	m.set_shader_parameter("weathering", 0.8)
+	if src.resource_name == "QuayBrick":
+		m.set_shader_parameter("cells_tex", Look.cells())
 	return m
 
 
@@ -483,7 +500,7 @@ func _has_clock(mi: MeshInstance3D) -> bool:
 func _keep_separate(n: Node, root: Node) -> bool:
 	if n is GeometryInstance3D and (n as GeometryInstance3D).material_override:   # the gracht's water shader
 		return true
-	if n.name.begins_with("Ground_") or n is MeshInstance3D and _has_clock(n):   # Street looks these up: puddles, the church bell
+	if n.name.begins_with("Ground_") or n.name.begins_with("Quay") or n.name.begins_with("Gracht_Bed") or n is MeshInstance3D and _has_clock(n):   # Street looks these up: puddles, the quays, the church bell
 		return true
 	while n and n != root:
 		if n.is_queued_for_deletion() or not (n as Node3D).visible or "Parasol" in n.name or n is Coaster or n.name.begins_with("Duck_") or n.name.begins_with("Pigeon_") \
@@ -515,6 +532,12 @@ func _dress(m: Node3D) -> void:
 				mat.emission_enabled = true
 				mat.emission = Color(1.0, 0.76, 0.5)
 				mat.emission_energy_multiplier = 1.25 if nm == "WindowInteriorLit" else 1.7
+			if nm.begins_with("Fabric") or nm.begins_with("Flag") or nm.begins_with("Parasol"):   # sunlit cloth glows
+				Look.let_through(mat, 0.5)
+			elif nm.begins_with("Leaves") or nm.begins_with("Flower") or nm == "LilyPad":
+				Look.let_through(mat, 0.4)
+			elif nm == "PoolWater" or nm == "Water" and mesh.surface_get_format(si) & Mesh.ARRAY_FORMAT_TEX_UV:
+				(mi as MeshInstance3D).set_surface_override_material(si, _pool(mat))
 	var water := m.find_child("Gracht_Water", true, false) as MeshInstance3D
 	if water:
 		water.material_override = _water()
@@ -566,6 +589,22 @@ func show_party(on: bool) -> void:
 		var party = m.find_child("Feest", true, false)
 		if party:
 			(party as Node3D).visible = on
+
+
+## The fountains' water: ripples, and caustics on the bottom.
+var _pools := {}
+
+
+func _pool(src: BaseMaterial3D) -> ShaderMaterial:
+	if not _pools.has(src.resource_name):
+		var m := ShaderMaterial.new()
+		m.resource_name = src.resource_name
+		m.shader = load("res://scripts/pool.gdshader")
+		m.set_shader_parameter("colour", src.albedo_color)
+		m.set_shader_parameter("grit_tex", Look.grit())
+		m.set_shader_parameter("cells_tex", Look.cells())
+		_pools[src.resource_name] = m
+	return _pools[src.resource_name]
 
 
 func _water() -> ShaderMaterial:
@@ -627,29 +666,31 @@ const FOG := Color("e8dccb")
 ## above the roofs, a violet sky with a pink horizon, the neon on). Sky colours feed sky.gdshader.
 const MOODS := {
 	# 't Pleintje just after a shower: a low golden sun, a clean blue sky and big clouds moving off
-	"shower": {"elev": 21.0, "sun_color": Color(1.0, 0.79, 0.52), "sun_energy": 2.7, "ambient": 0.95, "amb_color": Color("86a8e0"),
+	"shower": {"elev": 21.0, "shafts": 1.0, "mist": 0.25, "rim": 0.9, "sun_color": Color(1.0, 0.79, 0.52), "sun_energy": 2.7, "ambient": 0.95, "amb_color": Color("86a8e0"),
 		"amb_sky": 0.55, "fog": Color(0.86, 0.78, 0.66), "fog_density": 0.0022, "glow": 0.5, "glow_threshold": 1.1, "glow_bloom": 0.04, "exposure": 1.05,
 		"sky": {"zenith": Color(0.12, 0.36, 0.74), "horizon": Color(0.98, 0.84, 0.66), "sun_glow": Color(1.0, 0.6, 0.28),
 			"cloud_lit": Color(1.0, 0.9, 0.76), "cloud_shade": Color(0.4, 0.46, 0.64), "ground": Color(0.42, 0.36, 0.30), "cloud_cover": 0.62, "stars": 0.0, "aurora": 0.0}},
 	# Wollahbi: a clear holiday sky, less glare on all that yellow
-	"park": {"elev": 27.0, "sun_color": Color(1.0, 0.86, 0.66), "sun_energy": 1.9, "ambient": 0.72, "amb_color": Color("86a8e0"),
+	"park": {"elev": 27.0, "shafts": 0.6, "mist": 0.0, "rim": 0.7, "sun_color": Color(1.0, 0.86, 0.66), "sun_energy": 1.9, "ambient": 0.72, "amb_color": Color("86a8e0"),
 		"amb_sky": 0.5, "fog": Color(0.72, 0.8, 0.9), "fog_density": 0.0012, "glow": 0.3, "glow_threshold": 1.25, "glow_bloom": 0.02, "exposure": 0.95,
 		"sky": {"zenith": Color(0.08, 0.36, 0.82), "horizon": Color(0.7, 0.84, 0.94), "sun_glow": Color(1.0, 0.72, 0.42),
 			"cloud_lit": Color(1.0, 0.96, 0.9), "cloud_shade": Color(0.6, 0.68, 0.84), "ground": Color(0.42, 0.36, 0.30), "cloud_cover": 0.42, "stars": 0.0, "aurora": 0.0}},
-	"day": {"elev": SUN_ELEVATION, "sun_color": SUN_COLOR, "sun_energy": SUN_ENERGY, "ambient": AMBIENT, "amb_color": Color("86a8e0"),
+	"day": {"elev": SUN_ELEVATION, "shafts": 0.9, "mist": 0.1, "rim": 0.8, "sun_color": SUN_COLOR, "sun_energy": SUN_ENERGY, "ambient": AMBIENT, "amb_color": Color("86a8e0"),
 		"amb_sky": 0.55, "fog": FOG, "fog_density": 0.0016, "glow": 0.35, "glow_threshold": 1.2, "glow_bloom": 0.04, "exposure": 1.0,
 		"sky": {"zenith": Color(0.16, 0.44, 0.86), "horizon": Color(0.93, 0.88, 0.78), "sun_glow": Color(1.0, 0.66, 0.36),
 			"cloud_lit": Color(1.0, 0.93, 0.82), "cloud_shade": Color(0.55, 0.58, 0.74), "ground": Color(0.42, 0.36, 0.30), "cloud_cover": 0.55, "stars": 0.0, "aurora": 0.0}},
-	"dusk": {"elev": 10.0, "sun_color": Color(1.0, 0.64, 0.42), "sun_energy": 2.6, "ambient": 1.0, "amb_color": Color(0.55, 0.58, 0.9),
+	"dusk": {"elev": 10.0, "shafts": 0.45, "mist": 0.55, "rim": 1.5, "sun_color": Color(1.0, 0.64, 0.42), "sun_energy": 2.6, "ambient": 1.0, "amb_color": Color(0.55, 0.58, 0.9),
 		"amb_sky": 0.4, "fog": Color(0.38, 0.36, 0.52), "fog_density": 0.0015, "glow": 0.8, "glow_threshold": 1.05, "glow_bloom": 0.05, "exposure": 1.2,
 		"sky": {"zenith": Color(0.07, 0.11, 0.34), "horizon": Color(0.97, 0.64, 0.46), "sun_glow": Color(1.0, 0.5, 0.24),
 			"cloud_lit": Color(1.0, 0.7, 0.54), "cloud_shade": Color(0.32, 0.3, 0.5), "ground": Color(0.14, 0.12, 0.15), "cloud_cover": 0.45, "stars": 0.0, "aurora": 0.0}},
 	# DE ELFBIKETOCHT: blue hour in the frost, the last pink of the sun behind the mill, stars and a bit of northern light
-	"winter": {"elev": 7.0, "sun_color": Color(1.0, 0.62, 0.45), "sun_energy": 1.5, "ambient": 0.62, "amb_color": Color(0.4, 0.52, 0.86),
+	"winter": {"elev": 7.0, "shafts": 0.0, "mist": 0.9, "rim": 1.8, "sun_color": Color(1.0, 0.62, 0.45), "sun_energy": 1.5, "ambient": 0.62, "amb_color": Color(0.4, 0.52, 0.86),
 		"amb_sky": 0.35, "fog": Color(0.2, 0.26, 0.42), "fog_density": 0.004, "glow": 0.8, "glow_threshold": 1.0, "glow_bloom": 0.04, "exposure": 1.0,
 		"sky": {"zenith": Color(0.03, 0.06, 0.2), "horizon": Color(0.3, 0.36, 0.58), "sun_glow": Color(0.62, 0.4, 0.36),
 			"cloud_lit": Color(0.44, 0.4, 0.56), "cloud_shade": Color(0.1, 0.15, 0.32), "ground": Color(0.2, 0.25, 0.36), "cloud_cover": 0.3, "stars": 1.0, "aurora": 1.0}},
 }
+const HAZE := "haze"
+var haze: Haze
 var mood := "day"
 var _mood: Dictionary = MOODS.day
 var _sky_mat: ShaderMaterial
@@ -707,7 +748,12 @@ func _build_environment() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 70.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_pancake_size = 90.0   # with the sun this low, roofs far away still shade the paving near you
+	sun.shadow_blur = 1.7   # a low sun through haze: no hard edges
 	add_child(sun)
+	haze = Haze.new()
+	haze.world = self
+	add_child(haze)
 
 
 ## Nearest world hit along a ray: {"position", "normal"} or {}.
@@ -738,6 +784,7 @@ func set_dusk(on: bool, secs := 1.5, depth := 1.0) -> void:
 	_dusk_tween.tween_property(env, "background_energy_multiplier", lerpf(1.0, 0.18, depth) if on else 1.0, secs)
 	_dusk_tween.tween_property(env, "ambient_light_energy", lerpf(float(_mood.ambient), 0.3, depth) if on else float(_mood.ambient), secs)
 	_dusk_tween.tween_property(sun, "light_energy", lerpf(float(_mood.sun_energy), 0.35, depth) if on else float(_mood.sun_energy), secs)
+	_dusk_tween.tween_method(func(_k): _push_light(), 0.0, 1.0, secs)
 	_dusk_tween.tween_property(env, "fog_light_color", Color("1c2238") if on else (_mood.fog as Color), secs)
 
 
@@ -781,7 +828,23 @@ func _current_mood() -> Dictionary:
 		"sun_color": sun.light_color, "sun_energy": sun.light_energy, "ambient": env.ambient_light_energy,
 		"amb_color": env.ambient_light_color, "amb_sky": env.ambient_light_sky_contribution, "fog": env.fog_light_color,
 		"fog_density": env.fog_density, "glow": env.glow_intensity, "glow_threshold": env.glow_hdr_threshold,
-		"glow_bloom": env.glow_bloom, "exposure": env.tonemap_exposure, "sky": sky}
+		"glow_bloom": env.glow_bloom, "exposure": env.tonemap_exposure, "sky": sky,
+		"shafts": haze.shafts, "mist": haze.mists, "rim": _rim}
+
+
+var _rim := 0.0
+
+
+## What the surface shaders want to know about the light (look.gdshaderinc). Follows set_dusk too, every frame.
+func _push_light() -> void:
+	var c := sun.light_color.srgb_to_linear()
+	var on := clampf(sun.light_energy / maxf(0.01, float(_mood.sun_energy)), 0.0, 1.0)
+	RenderingServer.global_shader_parameter_set("sun_tint", Vector4(c.r, c.g, c.b, 1.0))
+	var z := sun.global_basis.z
+	RenderingServer.global_shader_parameter_set("sun_ray", Vector4(z.x, z.y, z.z, on))
+	var edge := Color(1, 1, 1).lerp(c, 0.65) * _rim * (0.35 + 0.65 * on)
+	RenderingServer.global_shader_parameter_set("rim_light", Vector4(edge.r, edge.g, edge.b, 1.0))
+	haze.light = on
 
 
 func _apply_mood(a: Dictionary, b: Dictionary, k: float) -> void:
@@ -797,12 +860,15 @@ func _apply_mood(a: Dictionary, b: Dictionary, k: float) -> void:
 	env.glow_hdr_threshold = lf.call("glow_threshold")
 	env.glow_bloom = lf.call("glow_bloom")
 	env.tonemap_exposure = lf.call("exposure")
+	_rim = lf.call("rim")
 	for key in b.sky:
 		_sky_mat.set_shader_parameter(key, lerp(a.sky[key], b.sky[key], k))
 	var keep := _mood
 	_mood = {"elev": lf.call("elev")}
 	aim_sun(_sun_dir)
 	_mood = keep
+	_push_light()
+	haze.mood({"shafts": lf.call("shafts"), "mist": lf.call("mist")})
 
 
 ## Adventure mode: carry the ice cream in your left hand while walking (holder = the camera), or put it back

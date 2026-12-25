@@ -65,6 +65,22 @@ Richten is arcade: directe treffers, behalve bij de katapult, de bazooka en de i
 - Titelscherm → ronde van 60 s → eindscherm met statistieken (score, treffers, headshots, nauwkeurigheid, beste trickshot, grappige titel)
 - Highscores voorlopig lokaal; de code is zo opgezet dat er later een online leaderboard (Supabase/Firebase) achter kan
 
+## Uitgebreid in de Godot-versie
+Het ontwerp hierboven begon als browsergame. Nieuw werk gebeurt in Godot, voor iPhone, iPad, Android, Mac en de website. Alle getallen staan in `godot/scripts/config.gd`.
+
+- **Klassiek:** één plein, met naar keuze een eindbaas als de tijd om is
+- **Campagne:** lopend van plein naar plein, met hinderlagen onderweg: 't Pleintje → Henri Donutplein → Wollahbi → Oude Markt, met een feest als slot
+- **Bullet time:** treffers vullen een meter; vol = 4,5 seconden vertraagde tijd
+- **Chill:** extra niveau zonder hartjes, zonder messen en met oneindige munitie
+
+| Plein | Sfeer | Eindbaas in Klassiek |
+|---|---|---|
+| 't Pleintje | dorpsplein met kerk en fontein | FATBIKETRON |
+| Henri Donutplein | Nijverdal: galerij, gemeentehuis, markt | FATBIKETRON |
+| Wollahbi | poort van een pretpark, met achtbaan | FATBIKETRON |
+| Oude Markt | Enschede bij schemering, met fatbikeverbod | LA STOERIS |
+| De Elfbiketocht (alleen Klassiek) | bevroren gracht: wakken schieten en kegelen | FATTE KERST |
+
 ## Co-op (Godot-versie)
 - Tot 4 spelers, ieder op z'n eigen scherm, naast elkaar op het terras; kamer met code, link of QR
 - Score is van het team, met per speler een eigen bijdrage. Ieder heeft z'n eigen hartjes: ijsje op = 12 seconden wachten op de ober. Pas als iedereen tegelijk zonder zit is de ronde voorbij

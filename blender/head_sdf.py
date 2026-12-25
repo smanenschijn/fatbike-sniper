@@ -252,8 +252,9 @@ class Face:
         reg = smax(reg, -(P[:, 2] + 0.225 - 0.3 * np.clip(P[:, 0], 0, None)), 0.015)    # under the jaw
         w = np.clip(-reg / 0.03, 0.0, 1.0)
         w = w * w * (3 - 2 * w)
-        # a little lumpy, like tufts
-        lump = 0.0025 * np.sin(P[:, 0] * 160) * np.sin(P[:, 1] * 140) * np.sin(P[:, 2] * 150)
+        # locks that run down from the sideburns to the chin
+        a = np.arctan2(P[:, 1], P[:, 0] + 0.02)
+        lump = 0.0045 * (np.abs(np.sin(a * 15 + 0.5 * np.sin(P[:, 2] * 45))) ** 0.6 - 0.6)
         return smax(smax(sk - (thick + lump) * w + 0.001, -(sk + 0.006), 0.0006), reg, 0.002)
 
     # -- separate pieces inside the mouth

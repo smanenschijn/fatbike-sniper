@@ -146,6 +146,9 @@ func _build_model() -> void:
 			var mat := m.mesh.surface_get_material(s) as BaseMaterial3D
 			if mat:
 				mat.vertex_color_use_as_albedo = true   # baked AO (blender/crowdkit.py)
+				Look.edge(mat)
+				if mat.resource_name.begins_with("Skin"):
+					Look.let_through(mat, 0.4)
 	for nm in ["Rider_Sunglasses", "Rider_Phone"]:
 		var x = rider.find_child(nm, true, false)
 		if x:

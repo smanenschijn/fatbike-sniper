@@ -6,6 +6,7 @@
 // average), with the texture's contrast eased a little so it stays bright and toy-like.
 // Optional baked AO atlas on UV2 (blender/bake_ao.py).
 shader_type spatial;
+#include "res://scripts/look.gdshaderinc"
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -20,6 +21,8 @@ uniform float rough_mul = 1.0;
 uniform float metal = 0.0;
 uniform float ao_amount = 0.0;          // 1 when a baked atlas is set
 uniform float ao_light_affect = 0.35;
+uniform sampler2D grit_tex : hint_default_black, filter_linear_mipmap, repeat_enable;   // Look.grit()
+uniform float weathering = 0.0;
 
 uniform sampler2D puddle_tex : hint_default_black, filter_linear_mipmap, repeat_enable;   // ice_detail.png: b = soft blotches
 uniform sampler2D refl_tex : source_color, hint_default_black, filter_linear, repeat_disable;
@@ -43,14 +46,14 @@ void fragment() {
 #endif
 	vec3 rel = photo / max(tex_avg, vec3(0.002));
 	rel = mix(vec3(1.0), rel, contrast);
-	ALBEDO = clamp(target * rel, 0.0, 1.0);
-#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	ALBEDO = pow(ALBEDO, vec3(1.0 / 2.2));
-#endif
+	vec3 arm = texture(arm_tex, uv).rgb;
+	float rough = clamp(arm.g * rough_mul, 0.05, 1.0);
+	vec3 col = target * rel;
+	weather(grit_tex, wp, vec3(0.0, 1.0, 0.0), weathering, col, rough);
+	ALBEDO = to_space(clamp(col, 0.0, 1.0));
 	NORMAL_MAP = texture(normal_tex, uv).rgb;
 	NORMAL_MAP_DEPTH = normal_strength;
-	vec3 arm = texture(arm_tex, uv).rgb;
-	ROUGHNESS = clamp(arm.g * rough_mul, 0.05, 1.0);
+	ROUGHNESS = rough;
 	METALLIC = metal;
 	float baked = mix(1.0, texture(ao_tex, UV2).r, ao_amount);
 	AO = baked * mix(1.0, arm.r, 0.6);

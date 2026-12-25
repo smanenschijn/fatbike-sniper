@@ -93,6 +93,7 @@ func setup(g, r: Riders, fx: Effects, eye: Vector3) -> void:
 
 ## Loaded when he is needed: nobody pays for him on the other squares.
 func _build_model() -> void:
+	_drop_head()
 	for x in [root, _lib, _fill]:
 		if x:
 			x.queue_free()
@@ -114,6 +115,7 @@ func _build_model() -> void:
 			var mat := m.surface_get_material(s) as BaseMaterial3D
 			if mat:
 				mat.vertex_color_use_as_albedo = true
+				Look.edge(mat)
 	root = Node3D.new()
 	add_child(root)
 	body = Node3D.new()
@@ -194,6 +196,7 @@ func reset() -> void:
 	_trail.clear()
 	_roll = 0.0
 	_spin = 0.0
+	_drop_head()
 	if root:
 		root.visible = false
 	if _fill:
@@ -934,6 +937,14 @@ func _start_dying() -> void:
 ## Head above water, going round in the hole.
 func _head_afloat() -> void:
 	(_n.Santa_Head as Node3D).reparent(self, true)
+
+
+## The loose head doesn't go away with `root`. Left behind it floats on into the next round, and in co-op the host and
+## the guests then number his nodes differently (Coop._number).
+func _drop_head() -> void:
+	var h = _n.get("Santa_Head")
+	if is_instance_valid(h) and h.get_parent() == self:
+		h.queue_free()
 
 
 func _step_dying(dt: float) -> void:

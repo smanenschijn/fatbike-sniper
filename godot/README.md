@@ -14,6 +14,24 @@ Automated screenshot / smoke test: `Godot --path godot -- --autoshot=/tmp/shot.p
 Op je iPhone zetten (gratis Apple ID, verloopt na 7 dagen): `scripts/ios-deploy.sh` (zet hem op elke aangesloten iPhone en iPad)
 Mac-app bouwen (universeel, met zip): `scripts/macos-build.sh`
 
+## Light and materials
+
+Everything has to run in the Mobile renderer (phones) and in Compatibility (browsers), so no SSAO, screen-space subsurface scattering or real volumetric fog: these are the affordable versions.
+
+| Effect | Where |
+|---|---|
+| Procedural noise | `weather()` in `scripts/look.gdshaderinc`: stains, rain streaks and grime over the repeating brick and paving textures |
+| Normal and roughness maps | `World.PBR`, `pbr_toon.gdshader` (the noise varies the roughness too) |
+| Ambient occlusion | baked in Blender (`blender/bake_ao.py`): atlases on UV2, vertex colours on people |
+| Soft shadows | `World._build_environment`; riders cast theirs with two simple shapes (`Riders._shadow_shapes`) |
+| Subsurface scattering | backlight: skin and hair (`figure.gdshaderinc`), cloth, petals and ice cream (`Look.let_through`) |
+| Planar reflection | `scripts/mirror.gd`: puddles, ice, and the canal when you are near it |
+| Water caustics | `caustics()` in `look.gdshaderinc`: fountains (`pool.gdshader`), quay walls and the bridge |
+| Fresnel rim light | `rim()` in `look.gdshaderinc` for people and bikes, `Look.edge` for the bosses |
+| Fog and light shafts | depth fog plus soft cards (`scripts/haze.gd`), placed where the sun really comes past a roof or tree |
+
+`shafts`, `mist` and `rim` in `World.MOODS` set the strength per square. Compare views without playing with `tests/look_view.tscn` (options at the top of `look_view.gd`).
+
 ## Co-op
 
 - `scripts/net.gd` (autoload `Net`): the room and the connection. `scripts/coop.gd`: the round (snapshots, hearts, claims). `scripts/mate.gd`: the others at their tables. `scripts/qr.gd`: the QR code.

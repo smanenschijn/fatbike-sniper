@@ -1,0 +1,6 @@
+{
+  "extraKnownMarketplaces": {
+    "game-studio": { "source": { "source": "github", "repo": "smanenschijn/game-studio" } }
+  },
+  "enabledPlugins": { "studio@game-studio": true }
+}

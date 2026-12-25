@@ -137,6 +137,7 @@ func _variant_mat(mat: Material, col: String) -> Material:
 		var m: Material = mat.duplicate()
 		if m is BaseMaterial3D:
 			(m as BaseMaterial3D).albedo_color = Color(col)
+			m = Look.figure(m)
 		_mat_cache[key] = m
 	return _mat_cache[key]
 
@@ -144,6 +145,8 @@ func _variant_mat(mat: Material, col: String) -> Material:
 func _paint(node: Node, colors: Dictionary) -> void:
 	for mi in node.find_children("*", "MeshInstance3D", true, false):
 		var m = mi as MeshInstance3D
+		if m.mesh != null and m.mesh in [_shadow_bike, _shadow_body]:   # painted again: this one stays invisible
+			continue
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if m.mesh == null:
 			continue
@@ -154,6 +157,60 @@ func _paint(node: Node, colors: Dictionary) -> void:
 			var key = mat.resource_name.get_slice("_", 0)   # "Top_Rib" takes the colour of "Top"
 			if colors.has(key):
 				m.set_surface_override_material(s, _variant_mat(mat, colors[key]))
+
+
+## Riders are dozens of meshes each: too many to draw again for the shadow map. A few round shapes in one mesh, slimmer
+## than the real thing so nobody stands in his own shadow, throw a soft shadow that looks the same.
+static var _shadow_bike: Mesh
+static var _shadow_body: Mesh
+
+
+static func _shadow_shapes(bike: bool) -> Mesh:
+	if _shadow_bike == null:
+		var st := SurfaceTool.new()
+		for x in [0.6, -0.58]:
+			var w := TorusMesh.new()
+			w.inner_radius = 0.21
+			w.outer_radius = 0.33
+			w.rings = 14
+			w.ring_segments = 5
+			st.append_from(w, 0, Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3(x, 0.33, 0)))
+		for b in [[Vector3(-0.58, 0.33, 0), Vector3(-0.2, 0.8, 0)], [Vector3(-0.2, 0.75, 0), Vector3(0.45, 0.8, 0)], [Vector3(-0.1, 0.35, 0), Vector3(0.42, 0.75, 0)],
+				[Vector3(0.6, 0.33, 0), Vector3(0.4, 1.02, 0)], [Vector3(0.38, 1.02, -0.28), Vector3(0.38, 1.02, 0.28)]]:
+			_stick(st, b[0], b[1], 0.035)
+		_shadow_bike = st.commit()
+		st = SurfaceTool.new()
+		_stick(st, Vector3(-0.2, 0.9, 0), Vector3(-0.02, 1.32, 0), 0.13)     # torso
+		for s in [-1.0, 1.0]:
+			_stick(st, Vector3(-0.15, 0.88, 0.09 * s), Vector3(0.14, 0.62, 0.1 * s), 0.06)
+			_stick(st, Vector3(0.14, 0.62, 0.1 * s), Vector3(-0.02, 0.24, 0.1 * s), 0.05)
+			_stick(st, Vector3(0.0, 1.3, 0.18 * s), Vector3(0.32, 1.1, 0.3 * s), 0.045)
+		var head := SphereMesh.new()
+		head.radius = 0.18
+		head.height = 0.4
+		head.radial_segments = 10
+		head.rings = 5
+		st.append_from(head, 0, Transform3D(Basis(), Vector3(0.07, 1.6, 0)))
+		_shadow_body = st.commit()
+	return _shadow_bike if bike else _shadow_body
+
+
+static func _stick(st: SurfaceTool, a: Vector3, b: Vector3, r: float) -> void:
+	var c := CylinderMesh.new()
+	c.top_radius = r
+	c.bottom_radius = r
+	c.height = a.distance_to(b) + r
+	c.radial_segments = 6
+	c.rings = 0
+	st.append_from(c, 0, Transform3D(Basis(Quaternion(Vector3.UP, (b - a).normalized())), (a + b) * 0.5))
+
+
+static func _cast(on: Node3D, shape: Mesh) -> void:
+	var mi := MeshInstance3D.new()
+	mi.name = "ShadowShape"
+	mi.mesh = shape
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	on.add_child(mi)
 
 
 static func _shade(hex: String, f: float) -> String:
@@ -228,6 +285,7 @@ func _build(type: String, look := {}) -> Dictionary:
 	bike.transform = Transform3D.IDENTITY
 	_paint(bike, {"BikeFrame": bike_col[0], "BikeAccent": bike_col[1]})
 	model.add_child(bike)
+	_cast(bike, _shadow_shapes(true))
 	if driver.meta.get("basket", false) and _basket_tpl:
 		var b: Node3D = _basket_tpl.duplicate()
 		b.transform = Transform3D.IDENTITY
@@ -244,6 +302,7 @@ func _build(type: String, look := {}) -> Dictionary:
 			if k:
 				k.visible = false
 		_paint(r, p.colors)
+		_cast(r, _shadow_shapes(false))
 		var shades = r.find_child("Rider_Sunglasses", true, false)
 		if shades:
 			shades.visible = p.shades
