@@ -11,6 +11,7 @@ Alles wat je nodig hebt voor de stores, de website en social media. De beelden k
 | `store/google-play-icon-512.png` | Google Play-icoon | 512×512 |
 | `brand/logo.png` | Logo met transparante achtergrond | PNG |
 | `shorts/` | Shorts voor TikTok, Reels en YouTube Shorts, met geluid | 1080×1920 MP4 |
+| `trailer/` | Filmtrailer van 30 seconden: vijf pleinen, sniper-kogelcamera, FATBIKETRON | 1920×1080 MP4 |
 | `social-posts.md` | Teksten en hashtags bij de shorts, plus een postschema | |
 | `store-listing.md` | Teksten voor de store-pagina's (naam, ondertitel, beschrijving, zoekwoorden) | |
 | `selection.json`, `shorts.json` | Welke frames en fragmenten er gebruikt zijn, met de kopteksten | |
@@ -31,6 +32,18 @@ python3 scripts/promo/make_shorts.py
 ```
 
 Formaten: `iphone`, `ipad`, `play`, `short`, `trailer`. Scènes: `sniper`, `shotgun`, `ijsmachine`, `bazooka`, `bullet`, `donut`, `boss`, `rockets`, `route`, `title`. Op een Mac met GPU gaat het renderen veel sneller dan in de cloud, waar alles via software-rendering liep.
+
+### Filmtrailer
+
+De trailer gebruikt eigen filmcamera's, gescripte fatbikers en slow motion in de echte game (`godot/tools/trailer.gd`):
+
+```bash
+scripts/sync-godot-assets.sh && godot --headless --path godot --import
+scripts/promo/record_trailer.sh               # alle shots, of alleen: record_trailer.sh sniper tron
+python3 scripts/promo/make_trailer.py         # montage, titels en muziek (numpy, scipy en pillow nodig)
+```
+
+De knipmomenten en titels staan bovenin `scripts/promo/make_trailer.py`, de muziek in `scripts/promo/trailer_score.py`.
 
 ## Nog in te vullen
 
