@@ -163,7 +163,7 @@ func ride(pts: Array, speed: float, variant := "", type := "normal", head := 0.0
 func off(r: Dictionary, dir: Vector3, power := 8.0, boom := false) -> void:
 	if r.alive:
 		Sfx.hit(true)
-		main.effects.puff(at_head(r), Color("fff3d0"), 2, 0.12)
+		main.effects._spawn("puff", Color("fff3d0", 0.5), 0.12, at_head(r), Vector3(0, 0.6, 0), 0.12, 1.5)   # short: in slow motion a puff hangs around
 		riders.knock_off(r, dir, power, boom)
 
 

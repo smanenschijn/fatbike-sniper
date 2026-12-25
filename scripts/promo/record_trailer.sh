@@ -2,7 +2,7 @@
 # Record the shots of the film trailer (godot/tools/trailer.gd) as 30 fps PNG frames + sound, with the real game.
 #   scripts/promo/record_trailer.sh [shot ...]        all shots, or only these -> build/trailer/<shot>/
 # Afterwards: python3 scripts/promo/make_trailer.py. Without a GPU a shot takes a few minutes (Mesa's lavapipe, in Xvfb);
-# JOBS=2 records two at a time (some 5 GB of memory each).
+# JOBS=2 records two at a time (5 to 7 GB of memory each: 16 GB is not enough for the winter square).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 GODOT=${GODOT:-$( [ -x /Applications/Godot.app/Contents/MacOS/Godot ] && echo /Applications/Godot.app/Contents/MacOS/Godot || echo godot )}
