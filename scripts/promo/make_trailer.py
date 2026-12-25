@@ -73,7 +73,7 @@ def tracked(text, size, spacing, color=ICE):
 @lru_cache(None)
 def title_card():
     lg = brand.drop_shadow(brand.logo(430), offset=(0, 14))
-    sub = tracked("SPEEL NU GRATIS IN JE BROWSER", 40, 0.2)
+    sub = tracked("SPEEL NU GRATIS IN JE BROWSER", 56, 0.14)
     img = Image.new("RGBA", (max(lg.width, sub.width) + 20, lg.height + sub.height + 6), (0, 0, 0, 0))
     img.alpha_composite(lg, ((img.width - lg.width) // 2, 0))
     img.alpha_composite(sub, ((img.width - sub.width) // 2, lg.height + 6))
@@ -81,11 +81,11 @@ def title_card():
 
 
 # (from, to, image, height of its middle in the picture 0..1, how it comes in, zoom per second)
-line = lambda text, size=74, sp=0.24: lambda: tracked(text, size, sp)
+line = lambda text, size=96, sp=0.24: lambda: tracked(text, size, sp)
 TEXTS = [
-    (0.45, b(1) - 0.1, line("EEN RUSTIGE ZOMERDAG…"), 0.5, "fade", 0.03),
-    (b(1.5) - 0.62, 5.5, line("TOTDAT ZIJ KWAMEN"), 0.5, "fade", 0.05),
-    (9.08, b(4) - 0.05, line("ÉÉN TERRAS. ÉÉN SNIPER."), 0.8, "fade", 0.05),
+    (0.45, b(1) - 0.1, line("EEN RUSTIGE ZOMERDAG…"), 0.82, "fade", 0.03),
+    (b(1.5) - 0.62, 5.5, line("TOTDAT ZIJ KWAMEN"), 0.84, "fade", 0.05),
+    (9.08, b(4) - 0.05, line("ÉÉN TERRAS. ÉÉN SNIPER."), 0.84, "fade", 0.05),
     (b(4), b(5) - 0.55, line("’T PLEINTJE", 104), 0.82, "slam", 0.03),
     (b(5), b(6) - 0.55, line("HENRI DONUTPLEIN", 104), 0.82, "slam", 0.03),
     (b(6), b(7) - 0.55, line("WOLLAHBI", 104), 0.82, "slam", 0.03),
@@ -95,7 +95,8 @@ TEXTS = [
 ]
 
 yy, xx = np.mgrid[0:PH, 0:W]
-VIGNETTE = (1 - 0.42 * np.clip(((xx / W - 0.5) ** 2 * 1.5 + (yy / PH - 0.5) ** 2 * 1.3) * 2.0, 0, 1) ** 1.2)[..., None].astype(np.float32)
+VIGNETTE = (1 - 0.3 * np.clip(((xx / W - 0.5) ** 2 * 1.5 + (yy / PH - 0.5) ** 2 * 1.3) * 2.0, 0, 1) ** 1.2)[..., None].astype(np.float32)
+SHADE = (1 - 0.6 * np.clip((yy / PH - 0.55) / 0.3, 0, 1))[..., None].astype(np.float32)   # under the titles
 GRAIN = np.random.default_rng(3).normal(0, 1, (PH + 64, W + 64)).astype(np.float32)
 
 
@@ -134,9 +135,12 @@ def frame(i):
     if FADE[0] < t < 26.6 and shot == "finale":
         k = np.clip((t - FADE[0]) / (FADE[1] - FADE[0]), 0, 1)
         a = a * (1 - k)
+    for t1, t2, make, ypos, *_ in TEXTS:
+        if t1 <= t < t2 and ypos > 0.6:
+            a = a * (1 + (SHADE - 1) * min(1, (t - t1) / 0.25, (t2 - t) / 0.2))
     gx, gy = (i * 37) % 64, (i * 23) % 64
     if shot:
-        a = a + GRAIN[gy:gy + PH, gx:gx + W, None] * 0.012
+        a = a + GRAIN[gy:gy + PH, gx:gx + W, None] * 0.006
     pic = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8))
     for t1, t2, make, ypos, how, zoom in TEXTS:
         if not t1 <= t < t2:
@@ -177,11 +181,12 @@ def sound():
         x = x[: len(fx) - i]
         fx[i:i + len(x)] += x * vol
     out = m * 0.62 + fx * 1.0
-    # the music ducks to nothing around the shot; everything stops dead on the last black
     t = np.arange(len(out)) / SR
     end = np.interp(t, [0, 29.3, TOTAL - 0.02, TOTAL], [1, 1, 0.12, 0])
     out *= end[:, None]
-    out = np.tanh(out / np.abs(out).max() * 2.0) / np.tanh(2.0) * 0.9
+    # quiet stays quiet: one fixed gain and a soft limiter, no automatic levelling
+    out *= np.interp(t, [0, CUES["wheel"], CUES["drop"] - 0.05, CUES["drop"]], [0.55, 0.6, 0.8, 1])[:, None]
+    out = np.tanh(out / np.abs(out).max() * 1.7) / np.tanh(1.7) * 0.84
     p = RAW / "mix.wav"
     with wave.open(str(p), "wb") as w:
         w.setnchannels(2), w.setsampwidth(2), w.setframerate(SR)
@@ -194,7 +199,7 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     wav = sound()
     p = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-                          "-i", str(wav), "-af", "loudnorm=I=-14:TP=-1.2:LRA=11", "-ar", "48000", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+                          "-i", str(wav), "-ar", "48000", "-c:v", "libx264", "-preset", "medium", "-crf", "26",
                           "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-t", str(TOTAL), str(out)], stdin=subprocess.PIPE)
     for i in range(round(TOTAL * FPS)):
         p.stdin.write(frame(i).tobytes())
