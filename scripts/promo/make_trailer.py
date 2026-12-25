@@ -2,6 +2,7 @@
 """Cut the film trailer: shots (record_trailer.sh) + titles + score (trailer_score.py) -> promo/trailer/.
 
     python3 scripts/promo/make_trailer.py [out.mp4]
+    python3 scripts/promo/make_trailer.py --sound     # only a new sound track under the existing picture
 
 30 seconds, 1920x1080 with 2.39:1 bars. The cuts sit on the bars of the music (92 BPM).
 """
@@ -24,6 +25,7 @@ FONT = ROOT / "scripts/promo/fonts/Cinzel-ExtraBold.ttf"
 FPS, W, H, PH = 30, 1920, 1080, 804
 TOP = (H - PH) // 2
 TOTAL = 30.0
+DUCK, SPEECH = 0.13, 0.75      # the mix under the voice (its bass stays), and the voice itself
 ICE = (236, 240, 246)
 
 b = lambda n: n * BAR
@@ -43,6 +45,9 @@ FADE = (b(9) + 1.75, b(9) + 2.75)          # the finale fades to black
 cue = lambda shot, s: AT[shot][0] + s - AT[shot][1]
 CUES = {"wheel": b(1), "gang": b(1.5), "aim": 5.6, "shot": cue("sniper", 1.6), "hit": cue("sniper", 2.33), "salto": 9.03,
         "drop": b(4), "boom": b(9), "title": b(9) + 0.95, "tron": 26.6, "step": cue("tron", 1.45), "roar": cue("tron", 1.75), "black": 29.25}
+# the voice-over (trailer_voice.py): when each line starts, and how loud
+VOICE = [("zomerdag", 0.55, 0.42), ("kwamen", b(1.5) - 0.55, 0.55), ("stoppen", 5.5, 0.55), ("sniper", 8.42, 0.8),
+         ("pleinen", b(5) + 0.35, 1.0), ("genade", b(8) + 0.35, 1.0), ("titel", CUES["title"] + 0.3, 1.0), ("wakker", 26.2, 0.85)]
 
 
 @lru_cache(None)
@@ -164,6 +169,20 @@ def frame(i):
     return out
 
 
+def voice(n):
+    """The spoken lines, and how far the rest has to step back for them (1 = not at all)."""
+    v, back = np.zeros((n, 2)), np.ones(n)
+    for name, at, vol in VOICE:
+        x = ts.load(ROOT / f"scripts/promo/voice/{name}.flac")
+        i = int(at * SR)
+        x = x[: n - i]
+        v[i:i + len(x)] += x * vol
+        loud = np.flatnonzero(np.abs(x).max(1) > 0.2)[-1] / SR
+        t = np.arange(n) / SR
+        back = np.minimum(back, np.interp(t, [at - 0.12, at, at + loud, at + loud + 0.2], [1, DUCK, DUCK, 1]))
+    return v, back[:, None]
+
+
 def sound():
     m = ts.score(TOTAL, CUES)
     fx = np.zeros_like(m)
@@ -186,7 +205,10 @@ def sound():
     out *= end[:, None]
     # quiet stays quiet: one fixed gain and a soft limiter, no automatic levelling
     out *= np.interp(t, [0, CUES["wheel"], CUES["drop"] - 0.05, CUES["drop"]], [0.55, 0.6, 0.8, 1])[:, None]
-    out = np.tanh(out / np.abs(out).max() * 1.7) / np.tanh(1.7) * 0.84
+    out = out / np.abs(out).max()
+    v, back = voice(len(out))
+    bass = ts.filt(out, "low", 150)
+    out = np.tanh((bass * (0.45 + 0.55 * back) + (out - bass) * back + v * SPEECH) * 1.7) / np.tanh(1.7) * 0.84
     p = RAW / "mix.wav"
     with wave.open(str(p), "wb") as w:
         w.setnchannels(2), w.setsampwidth(2), w.setframerate(SR)
@@ -195,9 +217,16 @@ def sound():
 
 
 def main():
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "promo/trailer/fatbike-sniper-trailer.mp4"
+    args = [a for a in sys.argv[1:] if a != "--sound"]
+    out = Path(args[0]) if args else ROOT / "promo/trailer/fatbike-sniper-trailer.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
     wav = sound()
+    if "--sound" in sys.argv:
+        new = out.with_suffix(".new.mp4")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(out), "-i", str(wav), "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-ar", "48000",
+                        "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-t", str(TOTAL), str(new)], check=True)
+        new.replace(out)
+        return
     p = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
                           "-i", str(wav), "-ar", "48000", "-c:v", "libx264", "-preset", "medium", "-crf", "26",
                           "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-t", str(TOTAL), str(out)], stdin=subprocess.PIPE)

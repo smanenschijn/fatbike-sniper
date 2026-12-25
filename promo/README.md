@@ -45,6 +45,12 @@ python3 scripts/promo/make_trailer.py         # montage, titels en muziek (numpy
 
 De knipmomenten en titels staan bovenin `scripts/promo/make_trailer.py`, de muziek in `scripts/promo/trailer_score.py`.
 
+De voice-over is computerspraak (Supertonic 3, MIT-licentie), verlaagd en donkerder gemaakt. De gekozen opnames staan in `scripts/promo/voice/`; wanneer elke zin begint, staat in `VOICE` in `make_trailer.py`. Andere teksten maak je met `scripts/promo/trailer_voice.py`. Alleen het geluid vernieuwen, met hetzelfde beeld:
+
+```bash
+python3 scripts/promo/make_trailer.py --sound
+```
+
 ## Nog in te vullen
 
 - **Contactadressen** in `website/index.html` (pers) en `website/privacy.html`. Daar staan nu `@example.com`-adressen.
